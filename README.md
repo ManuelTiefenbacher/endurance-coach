@@ -52,8 +52,9 @@ that never reaches the browser.
    | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | *Optional* fallback, only works without MFA |
 
    With both keys set, Gemini is used. Optional repository **variables**: `COACH_PROVIDER`
-   (`gemini` / `anthropic` / `auto`) and `COACH_MODEL` (defaults in `config/athlete.yaml`:
-   `gemini-4-hydrogen`, `claude-sonnet-5-5`).
+   (`gemini` / `anthropic` / `auto`) and `COACH_MODEL` (comma-separated fallback list; defaults in
+   `config/athlete.yaml`: free Gemini models `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.6-flash`,
+   or `claude-sonnet-5-5`). Free Gemini models are often overloaded; the coach then tries the next model.
 4. **Enable Pages**: Settings → Pages → Source: **GitHub Actions**.
 5. **First run**: Actions → *Daily sync & coach* → *Run workflow*. It backfills 120 days the first time.
 6. Open `https://<you>.github.io/endurance-coach/` and unlock with your password.

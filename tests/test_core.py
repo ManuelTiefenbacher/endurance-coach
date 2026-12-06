@@ -139,8 +139,12 @@ def test_ai_coach_gemini(monkeypatch):
             captured.update(kwargs)
             return types.SimpleNamespace(output_text=json.dumps({"headline": "Hi"}))
 
-    genai = types.SimpleNamespace(Client=lambda api_key: types.SimpleNamespace(interactions=FakeInteractions()))
+    genai = types.SimpleNamespace(
+        Client=lambda api_key, http_options: types.SimpleNamespace(interactions=FakeInteractions()),
+        types=types.SimpleNamespace(HttpOptions=dict, HttpRetryOptions=dict),
+    )
     monkeypatch.setitem(sys.modules, "google", types.SimpleNamespace(genai=genai))
+    monkeypatch.setitem(sys.modules, "google.genai", genai)
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     monkeypatch.delenv("COACH_MODEL", raising=False)
 

@@ -149,10 +149,14 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
     }
 
 
-DEFAULT_MODELS = {"gemini": "gemini-4-hydrogen", "anthropic": "claude-sonnet-5-5"}
+DEFAULT_MODELS = {
+    # Free-tier Gemini models in order of preference; the next one is tried when one is overloaded.
+    "gemini": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"],
+    "anthropic": ["claude-sonnet-5-5"],
+}
 API_KEY_ENV = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
-AI_ATTEMPTS = 4
-AI_RETRY_WAIT_S = 90
+AI_ROUNDS = 3
+AI_RETRY_WAIT_S = 60
 
 
 def _is_transient(exc: Exception) -> bool:
@@ -195,9 +199,14 @@ def _ask_anthropic(model: str, user_msg: str) -> str:
 
 def _ask_gemini(model: str, user_msg: str) -> str:
     from google import genai
+    from google.genai import types
 
     # Keep a reference: the client closes its HTTP session when garbage-collected.
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    # Few SDK-level retries: ai_coach fails over to the next free model instead.
+    client = genai.Client(
+        api_key=os.environ["GEMINI_API_KEY"],
+        http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=2, initial_delay=5)),
+    )
     interaction = client.interactions.create(
         model=model,
         system_instruction=SYSTEM_PROMPT,
@@ -211,7 +220,6 @@ def _ask_gemini(model: str, user_msg: str) -> str:
 
 def ai_coach(context: dict[str, Any], config: dict[str, Any], provider: str) -> dict[str, Any]:
     coach_cfg = config.get("coach", {})
-    model = os.getenv("COACH_MODEL") or (coach_cfg.get("models") or {}).get(provider) or DEFAULT_MODELS[provider]
     plan_days = int(coach_cfg.get("plan_days", 7))
     language = coach_cfg.get("language", "English")
     user_msg = (
@@ -222,18 +230,29 @@ def ai_coach(context: dict[str, Any], config: dict[str, Any], provider: str) -> 
         f"if any, and an outlook for each upcoming event. Language: {language}."
     )
     ask = _ask_gemini if provider == "gemini" else _ask_anthropic
-    for attempt in range(1, AI_ATTEMPTS + 1):
-        try:
-            text = ask(model, user_msg)
-            break
-        except Exception as exc:  # noqa: BLE001
-            if attempt == AI_ATTEMPTS or not _is_transient(exc):
-                raise
-            log.warning("AI attempt %d failed (%s), retrying in %ds", attempt, exc, AI_RETRY_WAIT_S)
+    models = model_chain(config, provider)
+    last_exc: Exception | None = None
+    for round_no in range(1, AI_ROUNDS + 1):
+        for model in models:
+            try:
+                result = json.loads(ask(model, user_msg))
+                result["source"] = model
+                return result
+            except Exception as exc:  # noqa: BLE001
+                if not _is_transient(exc):
+                    raise
+                last_exc = exc
+                log.warning("AI model %s unavailable (round %d): %s", model, round_no, str(exc)[:200])
+        if round_no < AI_ROUNDS:
             time.sleep(AI_RETRY_WAIT_S)
-    result = json.loads(text)
-    result["source"] = model
-    return result
+    raise last_exc  # type: ignore[misc]
+
+
+def model_chain(config: dict[str, Any], provider: str) -> list[str]:
+    """Models to try in order; COACH_MODEL / coach.models.<provider> may be a list or comma-separated."""
+    raw = os.getenv("COACH_MODEL") or (config.get("coach", {}).get("models") or {}).get(provider) or DEFAULT_MODELS[provider]
+    items = raw if isinstance(raw, list) else str(raw).split(",")
+    return [m.strip() for m in items if str(m).strip()]
 
 
 def _rest_or(sport: str, title: str, minutes: int, intensity: str, structure: str, purpose: str, d: date) -> dict:
