@@ -204,6 +204,8 @@ DEFAULT_MODELS = {
 API_KEY_ENV = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 AI_ROUNDS = 3
 AI_RETRY_WAIT_S = 60
+AI_REQUEST_TIMEOUT_S = 150
+AI_BUDGET_S = 12 * 60  # total time for all AI attempts; then the rule-based coach takes over
 
 
 def _is_transient(exc: Exception) -> bool:
@@ -237,6 +239,7 @@ def _ask_anthropic(model: str, user_msg: str) -> str:
     response = anthropic.Anthropic().messages.create(
         model=model,
         max_tokens=16000,
+        timeout=AI_REQUEST_TIMEOUT_S,
         system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_msg}],
         output_config={"format": {"type": "json_schema", "schema": COACH_SCHEMA}},
@@ -252,7 +255,8 @@ def _ask_gemini(model: str, user_msg: str) -> str:
     # Few SDK-level retries: ai_coach fails over to the next free model instead.
     client = genai.Client(
         api_key=os.environ["GEMINI_API_KEY"],
-        http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=2, initial_delay=5)),
+        http_options=types.HttpOptions(timeout=AI_REQUEST_TIMEOUT_S * 1000,
+                                       retry_options=types.HttpRetryOptions(attempts=2, initial_delay=5)),
     )
     interaction = client.interactions.create(
         model=model,
@@ -281,8 +285,11 @@ def ai_coach(context: dict[str, Any], config: dict[str, Any], provider: str) -> 
     ask = _ask_gemini if provider == "gemini" else _ask_anthropic
     models = model_chain(config, provider)
     last_exc: Exception | None = None
+    deadline = time.monotonic() + AI_BUDGET_S
     for round_no in range(1, AI_ROUNDS + 1):
         for model in models:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"AI time budget of {AI_BUDGET_S}s exhausted") from last_exc
             try:
                 result = json.loads(ask(model, user_msg))
                 result["source"] = model
@@ -292,7 +299,7 @@ def ai_coach(context: dict[str, Any], config: dict[str, Any], provider: str) -> 
                     raise
                 last_exc = exc
                 log.warning("AI model %s unavailable (round %d): %s", model, round_no, str(exc)[:200])
-        if round_no < AI_ROUNDS:
+        if round_no < AI_ROUNDS and time.monotonic() + AI_RETRY_WAIT_S < deadline:
             time.sleep(AI_RETRY_WAIT_S)
     raise last_exc  # type: ignore[misc]
 

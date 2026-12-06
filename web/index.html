@@ -25,54 +25,82 @@
   <main id="app" hidden>
     <header class="topbar">
       <div class="brand">Endurance<b>Coach</b></div>
-      <div id="races" class="races"></div>
       <div id="legend" class="legend"></div>
       <div class="meta"><span id="updated"></span></div>
-      <a id="log-feeling" class="btn" target="_blank" rel="noopener">Log feeling / sync</a>
       <button id="lock-btn" class="btn ghost" type="button" title="Lock">🔒</button>
     </header>
 
     <section id="focus" class="focus-bar" hidden></section>
 
-    <section id="spotlight" class="spotlight"></section>
+    <form id="feel" class="feel">
+      <input id="feel-text" type="text" maxlength="1000" placeholder="How do you feel today? (sleep, soreness, mood, illness…) – the coach will update its advice" autocomplete="off" />
+      <button id="feel-send" class="btn" type="submit">Update coach</button>
+      <a id="feel-link" class="btn ghost" target="_blank" rel="noopener" hidden>Run on GitHub</a>
+      <div id="feel-progress" class="feel-progress" hidden>
+        <div class="fp-bar"><i></i></div>
+        <div class="fp-l"><span id="fp-step">Starting…</span><span id="fp-time"></span></div>
+      </div>
+    </form>
 
-    <section class="row r-top">
-      <article class="panel" id="coach-card"></article>
-      <article class="panel" id="today-card"></article>
-      <article class="panel">
-        <h2>Next days <b data-src="ai"></b></h2>
-        <div id="plan" class="plan"></div>
-      </article>
-    </section>
-
-    <section id="kpis" class="kpis"></section>
-
-    <section class="row r-charts">
-      <article class="panel"><h2>Fitness · Fatigue · Form <i data-term="pmc"></i> <span class="hint">120 d · load ≈ TSS</span> <i data-term="tss"></i> <b data-src="script"></b></h2><div class="chart"><canvas id="chart-fitness"></canvas></div></article>
-      <article class="panel"><h2>Weekly volume <i data-term="phase"></i> <span class="hint">hours</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-volume"></canvas></div></article>
-      <article class="panel"><h2>HRV <i data-term="hrvScience"></i> · Resting HR <i data-term="rhr"></i> <span class="hint">60 d</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-hrv"></canvas></div></article>
-      <article class="panel"><h2>Sleep <i data-term="sleepStages"></i> <span class="hint">30 d</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-sleep"></canvas></div></article>
-    </section>
-
-    <section class="row r-insights">
-      <article class="panel"><h2>Training calendar <span class="hint">10 weeks · shade &amp; number = load · dashed = planned</span> <b data-src="garmin"></b></h2><div id="calendar" class="cal"></div></article>
-      <article class="panel"><h2>Patterns <span class="hint">sleep, stress &amp; recovery</span></h2><div id="patterns"></div></article>
-    </section>
-
-    <section class="row r-bottom">
-      <article class="panel">
-        <h2>Activities <span class="hint" id="act-count"></span> <b data-src="garmin"></b></h2>
-        <div class="table-wrap"><table id="activities"></table></div>
-      </article>
-      <div class="stack">
-        <article class="panel"><h2>Race outlook <b data-src="ai"></b></h2><div id="outlook"></div></article>
-        <article class="panel"><h2>Health &amp; recovery <b data-src="ai"></b></h2><ul id="tips" class="tips"></ul></article>
+    <details class="sec" id="sec-coach">
+      <summary><span class="sec-t">Coach</span><span class="sec-x" id="x-coach"></span></summary>
+      <div class="sec-b">
+        <section class="row r-top">
+          <article class="panel" id="coach-card"></article>
+          <article class="panel" id="today-card"></article>
+          <article class="panel">
+            <h2>Next days <b data-src="ai"></b></h2>
+            <div id="plan" class="plan"></div>
+          </article>
+        </section>
         <article class="panel">
           <h2>Coach history <select id="history-select"></select> <b data-src="ai"></b></h2>
           <div id="history"></div>
         </article>
       </div>
-    </section>
+    </details>
+
+    <details class="sec" id="sec-health">
+      <summary><span class="sec-t">Patterns · Health &amp; recovery</span><span class="sec-x" id="x-health"></span></summary>
+      <div class="sec-b">
+        <section class="row r-insights">
+          <article class="panel"><h2>Patterns <span class="hint">sleep, stress &amp; recovery</span></h2><div id="patterns"></div></article>
+          <article class="panel"><h2>Health &amp; recovery <b data-src="ai"></b></h2><ul id="tips" class="tips"></ul></article>
+        </section>
+      </div>
+    </details>
+
+    <details class="sec" id="sec-event">
+      <summary><span class="sec-t">Events · Race outlook</span><span class="sec-x" id="x-event"></span></summary>
+      <div class="sec-b">
+        <section id="spotlight" class="spotlight"></section>
+        <article class="panel"><h2>Race outlook <b data-src="ai"></b></h2><div id="outlook"></div></article>
+      </div>
+    </details>
+
+    <details class="sec" id="sec-data">
+      <summary><span class="sec-t">Data</span><span class="sec-x" id="x-data"></span></summary>
+      <div class="sec-b">
+        <section id="kpis" class="kpis"></section>
+        <section class="row r-charts">
+          <article class="panel"><h2>Fitness · Fatigue · Form <i data-term="pmc"></i> <span class="hint">120 d · load ≈ TSS</span> <i data-term="tss"></i> <b data-src="script"></b></h2><div class="chart"><canvas id="chart-fitness"></canvas></div></article>
+          <article class="panel"><h2>Weekly volume <i data-term="phase"></i> <span class="hint">hours</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-volume"></canvas></div></article>
+          <article class="panel"><h2>HRV <i data-term="hrvScience"></i> · Resting HR <i data-term="rhr"></i> <span class="hint">60 d</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-hrv"></canvas></div></article>
+          <article class="panel"><h2>Sleep <i data-term="sleepStages"></i> <span class="hint">30 d</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-sleep"></canvas></div></article>
+        </section>
+      </div>
+    </details>
+
+    <details class="sec" id="sec-acts">
+      <summary><span class="sec-t">Activities</span><span class="sec-x" id="x-acts"></span></summary>
+      <div class="sec-b">
+        <article class="panel"><h2>Training calendar <span class="hint">10 weeks · shade &amp; number = load · dashed = planned</span> <b data-src="garmin"></b></h2><div id="calendar" class="cal"></div></article>
+        <article class="panel">
+          <h2>Activities <span class="hint" id="act-count"></span> <b data-src="garmin"></b></h2>
+          <div class="table-wrap"><table id="activities"></table></div>
+        </article>
+      </div>
+    </details>
   </main>
 </body>
 </html>

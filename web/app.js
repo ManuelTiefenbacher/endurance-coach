@@ -120,9 +120,11 @@ async function unlock(password, remember) {
   try { data = await decrypt(envelope, password); }
   catch { throw new Error("Wrong password."); }
   if (remember) localStorage.setItem(PW_KEY, password);
+  session.password = password;
   $("#lock").hidden = true;
   $("#app").hidden = false;
   render(data);
+  await setupFeel(password);
 }
 
 $("#unlock-form").addEventListener("submit", async (e) => {
@@ -138,12 +140,149 @@ $("#lock-btn").addEventListener("click", () => { localStorage.removeItem(PW_KEY)
 window.addEventListener("DOMContentLoaded", () => {
   const saved = localStorage.getItem(PW_KEY);
   if (saved) unlock(saved, true).catch(() => localStorage.removeItem(PW_KEY));
+  // Charts in collapsed sections are drawn when the section is opened (Chart.js needs a visible canvas).
+  document.querySelectorAll("details.sec").forEach((d) => d.addEventListener("toggle", () => {
+    if (d.open && window.Chart) lazy[d.id]?.();
+  }));
+});
+
+// ------------------------------------------------------------------ feeling -> workflow dispatch
+const session = { password: null, updatedAt: null };
+let dispatch = null;  // {token, repo} from dispatch.enc
+const RUN_KEY = "endurance-coach-run";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function encrypt(obj, password, iter = 600000) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: iter, hash: "SHA-256" },
+    material, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  const enc = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  return { v: 1, kdf: "PBKDF2-SHA256", iter, salt: enc(salt), iv: enc(iv), ct: enc(ct) };
+}
+
+const gh = (path, opt = {}) => fetch(`https://api.github.com/repos/${dispatch.repo}${path}`, {
+  ...opt, cache: "no-store",
+  headers: { Authorization: `Bearer ${dispatch.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+});
+
+async function setupFeel(password) {
+  if (dispatch === null) {
+    try {
+      const r = await fetch(`dispatch.enc?t=${Date.now()}`, { cache: "no-store" });
+      dispatch = r.ok ? await decrypt(await r.json(), password) : false;
+    } catch { dispatch = false; }
+  }
+  const enabled = Boolean(dispatch && dispatch.token && dispatch.repo);
+  $("#feel-text").hidden = $("#feel-send").hidden = !enabled;
+  const link = $("#feel-link");
   const m = location.hostname.match(/^([^.]+)\.github\.io$/);
   const repo = location.pathname.split("/").filter(Boolean)[0];
-  const link = $("#log-feeling");
-  if (m && repo) link.href = `https://github.com/${m[1]}/${repo}/actions/workflows/daily.yml`;
-  else link.hidden = true;
+  link.hidden = enabled || !(m && repo);
+  if (!link.hidden) { link.href = `https://github.com/${m[1]}/${repo}/actions/workflows/daily.yml`; link.textContent = "Log feeling / sync on GitHub"; }
+  const pending = sessionStorage.getItem(RUN_KEY);
+  if (enabled && pending) trackRun(JSON.parse(pending)).catch(feelError);
+}
+
+$("#feel").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!dispatch || $("#feel-send").disabled) return;
+  const note = $("#feel-text").value.trim();
+  setBusy(true);
+  progress(2, "Sending to the coach…");
+  try {
+    const inputs = note ? { note_enc: JSON.stringify(await encrypt({ note }, session.password)) } : {};
+    const sentAt = Date.now();
+    const r = await gh("/actions/workflows/daily.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs }) });
+    if (r.status !== 204) throw new Error(`GitHub refused the request (${r.status}). Is the DISPATCH_TOKEN still valid?`);
+    const job = { sentAt, runId: null };
+    sessionStorage.setItem(RUN_KEY, JSON.stringify(job));
+    await trackRun(job);
+  } catch (ex) { feelError(ex); }
 });
+
+function setBusy(busy) {
+  $("#feel-send").disabled = $("#feel-text").disabled = busy;
+  $("#feel-progress").hidden = !busy && $("#feel-progress").dataset.keep !== "1";
+}
+
+function progress(pct, label, cls = "") {
+  const el = $("#feel-progress");
+  el.hidden = false;
+  el.className = `feel-progress ${cls}`;
+  el.querySelector("i").style.width = `${Math.max(2, Math.min(100, pct)).toFixed(1)}%`;
+  $("#fp-step").innerHTML = label;
+}
+
+function feelError(ex) {
+  sessionStorage.removeItem(RUN_KEY);
+  progress(100, `⚠ ${esc(ex.message || ex)}`, "err");
+  $("#fp-time").textContent = "";
+  $("#feel-send").disabled = $("#feel-text").disabled = false;
+}
+
+const STEP_LABELS = [[/sync garmin/i, "Syncing Garmin & asking the AI coach…"], [/commit/i, "Saving encrypted data…"],
+  [/pages|artifact/i, "Building the dashboard…"], [/deploy/i, "Publishing…"]];
+
+async function trackRun(job) {
+  setBusy(true);
+  const t0 = job.sentAt;
+  const tick = setInterval(() => {
+    const s = Math.round((Date.now() - t0) / 1000);
+    $("#fp-time").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }, 1000);
+  try {
+    while (!job.runId) {  // the dispatch API returns no id: find the run created right after sending
+      if (Date.now() - t0 > 120000) throw new Error("The workflow run did not start.");
+      progress(4, "Waiting for GitHub to start the run…");
+      const r = await (await gh("/actions/workflows/daily.yml/runs?event=workflow_dispatch&per_page=5")).json();
+      const run = (r.workflow_runs || []).find((x) => new Date(x.created_at).getTime() >= t0 - 20000);
+      if (run) { job.runId = run.id; sessionStorage.setItem(RUN_KEY, JSON.stringify(job)); } else await sleep(4000);
+    }
+    let run;
+    for (;;) {
+      run = await (await gh(`/actions/runs/${job.runId}`)).json();
+      if (run.status === "completed") break;
+      const jobs = (await (await gh(`/actions/runs/${job.runId}/jobs`)).json()).jobs || [];
+      const [pct, label] = runProgress(run, jobs);
+      progress(pct, label);
+      await sleep(8000);
+    }
+    if (run.conclusion !== "success") throw new Error(`The run ended with “${run.conclusion}”. <a href="${run.html_url}" target="_blank" rel="noopener">Details</a>`);
+    progress(97, "Loading the new results…");
+    for (let i = 0; i < 12; i++) {  // Pages may need a moment to serve the new store.enc
+      const data = await decrypt(await (await fetch(`store.enc?t=${Date.now()}`, { cache: "no-store" })).json(), session.password);
+      if (data.updated_at !== session.updatedAt) { render(data); break; }
+      await sleep(10000);
+    }
+    sessionStorage.removeItem(RUN_KEY);
+    progress(100, "✓ Coach updated", "ok");
+    $("#feel-text").value = "";
+    setTimeout(() => { $("#feel-progress").hidden = true; }, 4000);
+    $("#feel-send").disabled = $("#feel-text").disabled = false;
+  } finally {
+    clearInterval(tick);
+  }
+}
+
+function runProgress(run, jobs) {
+  if (run.status !== "in_progress" || !jobs.length) return [5, "Queued – waiting for a runner…"];
+  const build = jobs.find((j) => /build/i.test(j.name)) || jobs[0];
+  const deploy = jobs.find((j) => /deploy/i.test(j.name));
+  if (deploy && deploy.status !== "queued") return [93, "Publishing…"];
+  const steps = build.steps || [];
+  const main = steps.findIndex((s) => /sync garmin/i.test(s.name));
+  const cur = steps.find((s) => s.status === "in_progress") || steps.filter((s) => s.status === "completed").at(-1);
+  const idx = steps.indexOf(cur);
+  const label = (STEP_LABELS.find(([re]) => re.test(cur?.name || "")) || [, "Preparing…"])[1];
+  if (main < 0 || idx < main) return [6 + 9 * (Math.max(idx, 0) / Math.max(main, 1)), label];
+  if (idx === main && cur.status === "in_progress") {
+    const secs = (Date.now() - new Date(cur.started_at).getTime()) / 1000;
+    return [15 + 65 * (1 - Math.exp(-secs / 200)), label];  // AI time varies: approach 80 % asymptotically
+  }
+  return [80 + 12 * ((idx - main) / Math.max(steps.length - 1 - main, 1)), label];
+}
 
 // ------------------------------------------------------------------ render
 function render(data) {
@@ -157,8 +296,9 @@ function render(data) {
   $("#legend").innerHTML = `<span class="muted">Source</span>${src("garmin")}${src("ai", { raw: true })}${src("script")}`;
   // Each panel renders independently so one bad value cannot blank the rest of the dashboard.
   const safe = (name, fn) => { try { fn(); } catch (err) { console.error(`render ${name} failed`, err); } };
+  session.updatedAt = data.updated_at;
   safe("focus", () => renderFocus(coach));
-  safe("races", () => renderRaces(s.events || []));
+  safe("section summaries", () => renderSummaries(s, coach, acts));
   safe("spotlight", () => renderSpotlight(s.events || [], coach.race_outlook || [], s.today));
   safe("coach", () => renderCoach(coach));
   safe("plan", () => renderPlan(coach.plan || []));
@@ -173,17 +313,33 @@ function render(data) {
   hydrateSrc();
   const trend = () => safe("outlook trend", () => renderOutlookTrend(data));
   $("#ol-more")?.addEventListener("toggle", (e) => { if (e.target.open && window.Chart) trend(); });
-  const draw = () => { safe("charts", () => renderCharts(s, daily)); safe("prediction trend", () => renderPredTrend(data)); if ($("#ol-more")?.open) trend(); };
+  lazy["sec-data"] = () => safe("charts", () => renderCharts(s, daily));
+  lazy["sec-event"] = () => { safe("prediction trend", () => renderPredTrend(data)); if ($("#ol-more")?.open) trend(); };
+  const draw = () => Object.entries(lazy).forEach(([id, fn]) => $(`#${id}`)?.open && fn());
   window.Chart ? draw() : window.addEventListener("load", draw);
 }
 
-function renderRaces(events) {
-  $("#races").innerHTML = events.filter((e) => e.days_out >= -14).map((e) => `
-    <div class="race" title="${esc(e.name)} · ${esc(e.date)} · phase: ${esc(e.phase)}">
-      <span class="d">${e.days_out >= 0 ? `${e.days_out}d` : "✓"}</span>
-      <span class="n">${esc(e.name)}</span>
-      <span class="x">${dateLabel(e.date)} · ${esc(e.phase)} ${info("phase")}${e.goal_time ? ` · goal ${esc(e.goal_time)}` : ""}${e.goal_pace_per_km ? ` (${esc(e.goal_pace_per_km)}/km)` : ""}</span>
-    </div>`).join("");
+const lazy = {};
+
+function renderSummaries(s, coach, acts) {
+  const r = coach.readiness || {};
+  const pill = (t, cls = "") => `<span class="sx ${cls}">${t}</span>`;
+  $("#x-coach").innerHTML = pill(`${r.score ?? "–"}`, `st-${esc(r.status || "")}`) + `<span class="sx-t">${esc(coach.headline || "")}</span>`
+    + (coach.today ? pill(`${esc(coach.today.sport)} · ${fmtMin(coach.today.duration_min)}`) : "");
+  const pats = coach.patterns || [], tips = coach.health_tips || [];
+  $("#x-health").innerHTML = pill(`${pats.length} patterns`) + pill(`${tips.length} tips`) + `<span class="sx-t">${esc(pats[0]?.finding || tips[0]?.tip || "")}</span>`;
+  const outlook = coach.race_outlook || [];
+  $("#x-event").innerHTML = (s.events || []).filter((e) => e.days_out >= 0).map((e) => {
+    const o = outlook.find((x) => String(x.event || "").toLowerCase().slice(0, 6) === e.name.toLowerCase().slice(0, 6));
+    return pill(`${esc(e.name)} · <b>${e.days_out} d</b> · ${esc((PHASE_META[e.phase] || [e.phase])[0])}${o ? ` · ${esc(o.on_track)}` : ""}`);
+  }).join("");
+  const m = s.recovery?.metrics || {}, f = s.fitness?.current || {};
+  $("#x-data").innerHTML = [["HRV", m.hrv?.d7, "ms"], ["RHR", m.rhr?.d7, ""], ["Sleep", m.sleep_h?.d7, "h", 1], ["CTL", f.ctl, ""], ["TSB", f.tsb, ""]]
+    .filter(([, v]) => v != null).map(([k, v, u, d]) => pill(`${k} <b>${num(v, d || 0)}</b>${u ? " " + u : ""}`)).join("");
+  const wk = (s.weekly_volume || []).at(-1) || {};
+  const last = acts[0];
+  $("#x-acts").innerHTML = pill(`this week <b>${num(wk.total_hours, 1)} h</b>`)
+    + (last ? `<span class="sx-t">last: ${esc(last.name)} · ${dayLabel(last.date)} · ${fmtMin(last.duration_min)}</span>` : "");
 }
 
 // ------------------------------------------------------------------ event spotlight

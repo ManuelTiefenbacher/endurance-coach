@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -113,7 +114,7 @@ def run_coach(store: dict[str, Any], summary: dict[str, Any], config: dict[str, 
         return ai.fallback_coach(summary, today, type(exc).__name__)
 
 
-def build_site(site_dir: Path, store_path: Path) -> None:
+def build_site(site_dir: Path, store_path: Path, password: str | None = None) -> None:
     site_dir.mkdir(parents=True, exist_ok=True)
     for item in site_dir.iterdir():  # clear contents (removing the dir itself fails under OneDrive)
         shutil.rmtree(item) if item.is_dir() else item.unlink()
@@ -126,6 +127,12 @@ def build_site(site_dir: Path, store_path: Path) -> None:
         html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
     index.write_text(html, encoding="utf-8")
     shutil.copy2(store_path, site_dir / "store.enc")
+    # Lets the dashboard trigger the workflow (feeling input). Only deployed to Pages, never committed;
+    # encrypted with the dashboard password like the data.
+    token = os.getenv("DISPATCH_TOKEN")
+    if token and password:
+        repo = os.getenv("GITHUB_REPOSITORY", "")
+        (site_dir / "dispatch.enc").write_text(json.dumps(crypto.encrypt_json({"token": token, "repo": repo}, password)))
     (site_dir / ".nojekyll").write_text("")
 
 
@@ -133,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--days", type=int, help="days to (re)sync; default 3, or 120 on first run")
     parser.add_argument("--note", default="", help="how you feel today - passed to the AI coach")
+    parser.add_argument("--note-enc", default="", help="note encrypted by the dashboard (JSON envelope)")
     parser.add_argument("--no-ai", action="store_true", help="skip the AI, use rule-based advice")
     parser.add_argument("--no-sync", action="store_true", help="skip Garmin sync, recompute from stored data")
     parser.add_argument("--demo", action="store_true", help="use synthetic data instead of Garmin")
@@ -160,6 +168,11 @@ def main(argv: list[str] | None = None) -> int:
             sync_garmin(store, args.days, today)
 
     note = args.note.strip()
+    if args.note_enc.strip():
+        try:
+            note = str(crypto.decrypt_json(json.loads(args.note_enc), password).get("note", "")).strip() or note
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Could not decrypt the dashboard note: %s", exc)
     if note:
         store.setdefault("notes", {})[today.isoformat()] = note[:1000]
 
@@ -176,10 +189,10 @@ def main(argv: list[str] | None = None) -> int:
     prune(store, today)
 
     crypto.save_encrypted(store_path, store, password)
-    log.info("Saved %s (coach source: %s)", store_path.relative_to(ROOT), result.get("source"))
+    log.info("Saved %s (coach source: %s)", store_path.name, result.get("source"))
 
     if args.site:
-        build_site(args.site, store_path)
+        build_site(args.site, store_path, password)
         log.info("Built site in %s", args.site)
     return 0
 

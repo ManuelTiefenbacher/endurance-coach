@@ -266,3 +266,32 @@ def test_extract_activity_run_pace():
     })
     assert act["sport"] == "run" and act["date"] == "2026-12-05"
     assert act["pace"] == 5.0 and act["distance_km"] == 10 and act["duration_min"] == 50
+
+
+def test_dashboard_note_and_dispatch_token(tmp_path, monkeypatch):
+    import json
+
+    from coach import pipeline
+
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "pw")
+    monkeypatch.setenv("DISPATCH_TOKEN", "github_pat_x")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "me/coach")
+    monkeypatch.setattr(pipeline, "DEMO_STORE_PATH", tmp_path / "store.enc")
+    note_enc = json.dumps(crypto.encrypt_json({"note": "legs sore"}, "pw", iterations=1000))
+    site = tmp_path / "site"
+    assert pipeline.main(["--demo", "--no-ai", "--today", "2026-12-06", "--note-enc", note_enc, "--site", str(site)]) == 0
+    store = crypto.load_encrypted(tmp_path / "store.enc", "pw")
+    assert store["notes"]["2026-12-06"] == "legs sore"
+    assert crypto.load_encrypted(site / "dispatch.enc", "pw") == {"token": "github_pat_x", "repo": "me/coach"}
+    assert "app.js?v=" in (site / "index.html").read_text(encoding="utf-8")
+
+
+def test_ai_coach_respects_time_budget(monkeypatch):
+    from coach import ai
+
+    calls = []
+    monkeypatch.setattr(ai, "AI_BUDGET_S", -1)
+    monkeypatch.setattr(ai, "_ask_gemini", lambda *a: calls.append(a))
+    with pytest.raises(TimeoutError):
+        ai.ai_coach({"today": "2026-12-06", "weekday": "Sunday"}, {}, "gemini")
+    assert not calls

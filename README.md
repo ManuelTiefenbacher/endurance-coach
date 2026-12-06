@@ -50,6 +50,7 @@ that never reaches the browser.
    | `GEMINI_API_KEY` | Free key from aistudio.google.com → *Get API key*. Free tier: Google may use the inputs (your health data) to improve its products |
    | `ANTHROPIC_API_KEY` | *Alternative*, paid (prepaid credit, ~$1–3/month), from console.anthropic.com; data not used for training |
    | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | *Optional* fallback, only works without MFA |
+   | `DISPATCH_TOKEN` | *Optional*, enables the "How do you feel?" box on the dashboard (see below) |
 
    With both keys set, Gemini is used. Optional repository **variables**: `COACH_PROVIDER`
    (`gemini` / `anthropic` / `auto`) and `COACH_MODEL` (comma-separated fallback list; defaults in
@@ -58,10 +59,20 @@ that never reaches the browser.
 4. **Enable Pages**: Settings → Pages → Source: **GitHub Actions**.
 5. **First run**: Actions → *Daily sync & coach* → *Run workflow*. It backfills 120 days the first time.
 6. Open `https://<you>.github.io/endurance-coach/` and unlock with your password.
+7. *Optional, feeling box*: GitHub → Settings → Developer settings → Fine-grained tokens → *Generate new
+   token*: Repository access **Only select repositories → endurance-coach**, Permissions → Repository →
+   **Actions: Read and write** (nothing else). Then `gh secret set DISPATCH_TOKEN -R <you>/endurance-coach`
+   and run the workflow once. The token is published only encrypted with your dashboard password
+   (`dispatch.enc` on Pages, never committed). Anyone who knows the password could trigger runs.
+
+The workflow is capped at 25 minutes (20 for the sync/coach step); the AI gets a 12-minute budget
+(150 s per request) and otherwise the rule-based coach is used.
 
 ## Daily use
 
 - The dashboard updates every morning automatically.
+- The page is grouped in collapsible sections (closed by default, each with a one-line summary):
+  **Coach**, **Patterns · Health & recovery**, **Events · Race outlook**, **Data**, **Activities**.
 - **Today's #1 priority** at the top: the single lever with the biggest payoff today for long-term
   performance and feeling better over the next days.
 - **Patterns**: weekday averages (sleep values belong to the night *before* that weekday), stress by
@@ -80,9 +91,10 @@ that never reaches the browser.
   `AI` = written by the AI coach, `SCRIPT` = calculated by formulas/rules in this repo (also shown
   instead of `AI` when the rule-based fallback ran). KPI tiles use the letters G / S; hover the
   sparklines for exact daily values, with min/max at the right and the average (Ø, dashed line) at the left.
-- **Tell the coach how you feel**: click *✍️ Log how I feel* on the dashboard (or use the GitHub mobile
-  app) → *Run workflow* → enter a note such as "slept badly, left calf tight". The note is stored and the
-  plan is regenerated.
+- **Tell the coach how you feel**: type a note such as "slept badly, left calf tight" into the box under
+  today's priority and press *Update coach*. The note is encrypted with your dashboard password, a run is
+  triggered in the background and a progress bar shows until the new advice is loaded (~3–8 min).
+  Without `DISPATCH_TOKEN` a link to *Run workflow* on GitHub is shown instead.
 - Edit `config/athlete.yaml` for max HR, LTHR, FTP, CSS, weekly hours, rest day, injuries, and events.
   The more you fill in, the more precise the workout targets.
 
@@ -95,7 +107,7 @@ $env:DASHBOARD_PASSWORD = "demo"
 .\.venv\Scripts\python -m pytest -q
 ```
 
-Pipeline options: `--days N` (re-sync window), `--note "..."`, `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
+Pipeline options: `--days N` (re-sync window), `--note "..."`, `--note-enc '<envelope json>'`, `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
 
 ## Notes and limitations
 

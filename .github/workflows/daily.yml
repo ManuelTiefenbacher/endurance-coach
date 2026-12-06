@@ -9,6 +9,10 @@ on:
         description: "How do you feel today? (sleep, soreness, mood, illness...) - sent to the AI coach"
         required: false
         default: ""
+      note_enc:
+        description: "Encrypted note (set by the dashboard, leave empty)"
+        required: false
+        default: ""
       days:
         description: "Days to re-sync from Garmin (empty = 3, or 120 on first run)"
         required: false
@@ -30,6 +34,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25   # hard stop; the AI step has its own 12-min budget before falling back
     steps:
       - uses: actions/checkout@v4
 
@@ -41,6 +46,7 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Sync Garmin, compute metrics, ask the coach
+        timeout-minutes: 20
         env:
           DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
           GARMIN_TOKENS: ${{ secrets.GARMIN_TOKENS }}
@@ -51,11 +57,14 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           COACH_PROVIDER: ${{ vars.COACH_PROVIDER }}
           COACH_MODEL: ${{ vars.COACH_MODEL }}
+          DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
           NOTE: ${{ inputs.note }}
+          NOTE_ENC: ${{ inputs.note_enc }}
           DAYS: ${{ inputs.days }}
           NO_AI: ${{ inputs.no_ai }}
         run: |
           args=(--site _site --note "$NOTE")
+          [ -n "$NOTE_ENC" ] && args+=(--note-enc "$NOTE_ENC")
           [ -n "$DAYS" ] && args+=(--days "$DAYS")
           [ "$NO_AI" = "true" ] && args+=(--no-ai)
           python -m coach.pipeline "${args[@]}"
@@ -76,6 +85,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
