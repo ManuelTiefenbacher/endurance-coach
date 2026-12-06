@@ -201,7 +201,7 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
 
 DEFAULT_MODELS = {
     # Free-tier Gemini models in order of preference; the next one is tried when one is overloaded.
-    "gemini": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"],
+    "gemini": ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.6-flash"],
     "anthropic": ["claude-sonnet-5-5"],
 }
 API_KEY_ENV = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
@@ -255,11 +255,11 @@ def _ask_gemini(model: str, user_msg: str) -> str:
     from google.genai import types
 
     # Keep a reference: the client closes its HTTP session when garbage-collected.
-    # Few SDK-level retries: ai_coach fails over to the next free model instead.
+    # No SDK-level retries: ai_coach fails over to the next model straight away.
     client = genai.Client(
         api_key=os.environ["GEMINI_API_KEY"],
         http_options=types.HttpOptions(timeout=AI_REQUEST_TIMEOUT_S * 1000,
-                                       retry_options=types.HttpRetryOptions(attempts=2, initial_delay=5)),
+                                       retry_options=types.HttpRetryOptions(attempts=1)),
     )
     interaction = client.interactions.create(
         model=model,
