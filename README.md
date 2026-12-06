@@ -84,6 +84,12 @@ The workflow is capped at 25 minutes (20 for the sync/coach step); the AI gets a
   focus on besides pace and HR (personalised by the AI, with the general checklist from the script).
 - **Today** shows the prescribed session plus an **alternative** in the other main sport (ride instead
   of run, run instead of ride) with a similar stimulus.
+- **⤢ Enlarge** (bottom-right of every chart) opens it nearly full screen.
+- **📈 Compare data** (top bar or Data section): tick any metrics (HRV, sleep, bedtime, mood, stress,
+  Body Battery, CTL/ATL/TSB, daily load, training time/distance per sport, VO₂max, race predictions, and
+  every other numeric Garmin field), pick a custom date range or preset, optionally smooth (7-day average)
+  or normalise (0–100 % of each series' range, to compare shapes). Each unit gets its own axis; tooltips
+  show raw values and your note for that day.
 - **Charts** label the latest value of every line and the total of each stacked bar; the Race outlook
   panel always shows Garmin's predicted marathon/half times over the last 120 days against your goal.
 - **Training calendar**: the last 10 weeks with load per day, weekly totals and planned sessions.
@@ -91,6 +97,8 @@ The workflow is capped at 25 minutes (20 for the sync/coach step); the AI gets a
   `AI` = written by the AI coach, `SCRIPT` = calculated by formulas/rules in this repo (also shown
   instead of `AI` when the rule-based fallback ran). KPI tiles use the letters G / S; hover the
   sparklines for exact daily values, with min/max at the right and the average (Ø, dashed line) at the left.
+- **Mood**: tap one of the five faces (1 awful – 5 great) next to the feeling box. It is stored per day,
+  shown in the *Mood · Body Battery · Stress* chart and in Compare data, and the AI relates it to your data.
 - **Tell the coach how you feel**: type a note such as "slept badly, left calf tight" into the box under
   today's priority and press *Update coach*. The note is encrypted with your dashboard password, a run is
   triggered in the background and a progress bar shows until the new advice is loaded (~3–8 min).
@@ -107,7 +115,7 @@ $env:DASHBOARD_PASSWORD = "demo"
 .\.venv\Scripts\python -m pytest -q
 ```
 
-Pipeline options: `--days N` (re-sync window), `--note "..."`, `--note-enc '<envelope json>'`, `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
+Pipeline options: `--days N` (re-sync window), `--note "..."`, `--note-enc '<envelope json>'`, `--mood 1-5`, `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
 
 ## Notes and limitations
 

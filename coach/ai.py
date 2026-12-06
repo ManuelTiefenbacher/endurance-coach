@@ -131,6 +131,8 @@ strength & mobility, proper taper and post-race recovery.
 (e.g. marathon focus with maintenance swim/bike before a later triathlon).
 - Recovery signals override the plan: suppressed HRV vs baseline, elevated resting HR, poor sleep, low body battery, \
 high ATL/CTL ratio, negative TSB below about -25, or a subjective note of illness/pain -> reduce intensity or rest.
+- athlete_mood_last_28d is a self-rated mood (1 awful - 5 great); a low or falling mood alongside poor sleep, high \
+stress or high load is a sign of non-functional overreaching - mention it and relate it to the data when you see it.
 - Give concrete, executable workouts: warm-up, main set, cool-down with pace (min/km), HR (bpm) and/or power targets \
 derived from the athlete data (max/rest HR, LTHR, FTP, goal paces). Respect availability, rest day and constraints.
 - race_outlook.phase_focus: what matters in the event's current phase apart from pace/HR, personalised to my \
@@ -192,6 +194,7 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
         "daily_last_14d": _compact_daily(store.get("daily", {}), today, 14),
         "activities_last_28d": _compact_activities(store.get("activities", {}), today, 28),
         "athlete_notes_last_7d": {d: n for d, n in notes.items() if d >= (today - timedelta(days=7)).isoformat()},
+        "athlete_mood_last_28d": {d: m for d, m in (store.get("mood") or {}).items() if d >= (today - timedelta(days=28)).isoformat()},
         "yesterdays_plan": prev.get("plan") if isinstance(prev, dict) else None,
     }
 

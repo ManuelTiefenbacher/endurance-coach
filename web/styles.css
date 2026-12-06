@@ -287,3 +287,54 @@ td.pgood { background: rgba(62, 207, 122, .14); color: #a5ecc3; }
 @keyframes fp-flow { to { background-position: -200% 0; } }
 main > * { min-width: 0; }
 @media (max-width: 680px) { .legend { margin-left: 0; flex-wrap: wrap; } .legend + .meta { white-space: normal; } .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } }
+
+/* ---------- mood picker ---------- */
+.mood { display: flex; align-items: center; gap: 2px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.mood-l { font-size: .72rem; color: var(--muted); margin-right: 4px; text-transform: uppercase; letter-spacing: .06em; }
+.mood button { background: transparent; border: 1px solid transparent; padding: 3px 5px; font-size: 1.15rem; line-height: 1; border-radius: 6px; filter: grayscale(.85); opacity: .6; cursor: pointer; }
+.mood button:hover { filter: none; opacity: 1; }
+.mood button.on { filter: none; opacity: 1; border-color: var(--accent); background: var(--panel-2); }
+.mood.busy { pointer-events: none; opacity: .55; }
+.mood[hidden] { display: none; }
+
+/* ---------- data grid: 6 tiles ---------- */
+.r-charts { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 1250px) { .r-charts { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 680px) { .r-charts { grid-template-columns: 1fr; } }
+.cmp-tile { display: flex; flex-direction: column; gap: 10px; justify-content: center; }
+.cmp-tile .btn { align-self: flex-start; }
+
+/* ---------- enlarge button ---------- */
+.zoom-btn { position: absolute; bottom: 0; right: 0; z-index: 2; padding: 1px 7px; font-size: .95rem; line-height: 1.4;
+  background: rgba(14,19,26,.8); border: 1px solid var(--line); color: var(--muted); border-radius: 6px; opacity: .55; cursor: zoom-in; }
+.zoom-btn:hover, .chart:hover .zoom-btn { opacity: 1; color: var(--accent); }
+
+/* ---------- dialogs ---------- */
+dialog.modal { width: 96vw; max-width: 1800px; height: 92vh; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel); color: var(--text); flex-direction: column; gap: 10px; }
+dialog.modal[open] { display: flex; }
+dialog.modal::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(2px); }
+.modal-h { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.modal-h h2 { margin: 0; }
+.modal-x { margin-left: auto; }
+.modal-chart { position: relative; flex: 1; min-height: 0; min-width: 0; }
+.cmp-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: .8rem; color: var(--muted); }
+.cmp-ctl input[type=date] { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; color-scheme: dark; font: inherit; }
+.cmp-pre { display: inline-flex; gap: 2px; }
+.cmp-pre button { padding: 3px 8px; font-size: .75rem; background: var(--panel-2); border: 1px solid var(--line); color: var(--text); border-radius: 6px; }
+.cmp-pre button:hover { border-color: var(--accent); }
+.cmp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 230px 1fr; gap: 14px; }
+.cmp-list { overflow-y: auto; padding-right: 6px; border-right: 1px solid var(--line); }
+.cmp-g { margin-bottom: 10px; }
+.cmp-gh { font-size: .68rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 4px 0; }
+.cmp-list label { display: flex; align-items: center; gap: 7px; padding: 3px 4px; font-size: .82rem; border-radius: 5px; cursor: pointer; }
+.cmp-list label:hover { background: var(--panel-2); }
+.cmp-list label i { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.cmp-list input { margin: 0; accent-color: var(--accent); }
+@media (max-width: 760px) {
+  dialog.modal { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; padding: 10px; }
+  .cmp-body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .cmp-list { max-height: 28vh; border-right: 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 0 10px; }
+  .cmp-g { flex-basis: 100%; margin-bottom: 4px; }
+  .cmp-g label { display: inline-flex; }
+}

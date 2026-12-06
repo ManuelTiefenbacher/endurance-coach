@@ -87,4 +87,5 @@ def generate(days: int = 150, today: date | None = None, seed: int = 7) -> dict[
             ] for i in range(60, 0, -1)
         },
         "notes": {today.isoformat(): "Demo mode - synthetic data."},
+        "mood": {(today - timedelta(days=i)).isoformat(): 2 + (i * 7 + i // 5) % 4 for i in range(60, -1, -1) if i % 3},
     }

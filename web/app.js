@@ -3,6 +3,9 @@
 const PW_KEY = "endurance-coach-pw";
 const COLORS = { run: "#ff7a45", bike: "#4cc2ff", swim: "#34d1bf", strength: "#b58cff", other: "#7d8a98", green: "#3ecf7a", amber: "#f0b445", red: "#ff6262", muted: "#7d8a98" };
 const charts = {};
+const configs = {};  // raw chart configs, reused by the enlarge dialog
+const MOOD_EMOJI = ["", "😫", "😕", "😐", "🙂", "😄"];
+const MOOD_COLORS = { 1: "#ff6262", 2: "#ff9a52", 3: "#f0b445", 4: "#8fd16a", 5: "#3ecf7a" };
 
 // ------------------------------------------------------------------ helpers
 const $ = (sel) => document.querySelector(sel);
@@ -138,6 +141,7 @@ $("#unlock-form").addEventListener("submit", async (e) => {
 $("#lock-btn").addEventListener("click", () => { localStorage.removeItem(PW_KEY); location.reload(); });
 
 window.addEventListener("DOMContentLoaded", () => {
+  setupDialogs();
   const saved = localStorage.getItem(PW_KEY);
   if (saved) unlock(saved, true).catch(() => localStorage.removeItem(PW_KEY));
   // Charts in collapsed sections are drawn when the section is opened (Chart.js needs a visible canvas).
@@ -147,7 +151,7 @@ window.addEventListener("DOMContentLoaded", () => {
 });
 
 // ------------------------------------------------------------------ feeling -> workflow dispatch
-const session = { password: null, updatedAt: null };
+const session = { password: null, updatedAt: null, data: null };
 let dispatch = null;  // {token, repo} from dispatch.enc
 const RUN_KEY = "endurance-coach-run";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -175,7 +179,7 @@ async function setupFeel(password) {
     } catch { dispatch = false; }
   }
   const enabled = Boolean(dispatch && dispatch.token && dispatch.repo);
-  $("#feel-text").hidden = $("#feel-send").hidden = !enabled;
+  $("#feel-text").hidden = $("#feel-send").hidden = $("#mood").hidden = !enabled;
   const link = $("#feel-link");
   const m = location.hostname.match(/^([^.]+)\.github\.io$/);
   const repo = location.pathname.split("/").filter(Boolean)[0];
@@ -189,10 +193,11 @@ $("#feel").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!dispatch || $("#feel-send").disabled) return;
   const note = $("#feel-text").value.trim();
+  const mood = Number($("#mood .on")?.dataset.mood) || null;
   setBusy(true);
   progress(2, "Sending to the coach…");
   try {
-    const inputs = note ? { note_enc: JSON.stringify(await encrypt({ note }, session.password)) } : {};
+    const inputs = note || mood ? { note_enc: JSON.stringify(await encrypt({ note, mood }, session.password)) } : {};
     const sentAt = Date.now();
     const r = await gh("/actions/workflows/daily.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs }) });
     if (r.status !== 204) throw new Error(`GitHub refused the request (${r.status}). Is the DISPATCH_TOKEN still valid?`);
@@ -202,8 +207,17 @@ $("#feel").addEventListener("submit", async (e) => {
   } catch (ex) { feelError(ex); }
 });
 
+$("#mood").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-mood]");
+  if (!b || $("#feel-send").disabled) return;
+  const on = !b.classList.contains("on");
+  $("#mood").querySelectorAll("button").forEach((x) => x.classList.remove("on"));
+  b.classList.toggle("on", on);
+});
+
 function setBusy(busy) {
   $("#feel-send").disabled = $("#feel-text").disabled = busy;
+  $("#mood").classList.toggle("busy", busy);
   $("#feel-progress").hidden = !busy && $("#feel-progress").dataset.keep !== "1";
 }
 
@@ -220,6 +234,7 @@ function feelError(ex) {
   progress(100, `⚠ ${esc(ex.message || ex)}`, "err");
   $("#fp-time").textContent = "";
   $("#feel-send").disabled = $("#feel-text").disabled = false;
+  $("#mood").classList.remove("busy");
 }
 
 const STEP_LABELS = [[/sync garmin/i, "Syncing Garmin & asking the AI coach…"], [/commit/i, "Saving encrypted data…"],
@@ -261,6 +276,7 @@ async function trackRun(job) {
     $("#feel-text").value = "";
     setTimeout(() => { $("#feel-progress").hidden = true; }, 4000);
     $("#feel-send").disabled = $("#feel-text").disabled = false;
+    $("#mood").classList.remove("busy");
   } finally {
     clearInterval(tick);
   }
@@ -297,8 +313,11 @@ function render(data) {
   // Each panel renders independently so one bad value cannot blank the rest of the dashboard.
   const safe = (name, fn) => { try { fn(); } catch (err) { console.error(`render ${name} failed`, err); } };
   session.updatedAt = data.updated_at;
+  session.data = data;
+  const todayMood = (data.mood || {})[s.today];
+  if (todayMood && !$("#mood .on")) $(`#mood [data-mood="${todayMood}"]`)?.classList.add("on");
   safe("focus", () => renderFocus(coach));
-  safe("section summaries", () => renderSummaries(s, coach, acts));
+  safe("section summaries", () => renderSummaries(s, coach, acts, data.mood || {}));
   safe("spotlight", () => renderSpotlight(s.events || [], coach.race_outlook || [], s.today));
   safe("coach", () => renderCoach(coach));
   safe("plan", () => renderPlan(coach.plan || []));
@@ -313,7 +332,7 @@ function render(data) {
   hydrateSrc();
   const trend = () => safe("outlook trend", () => renderOutlookTrend(data));
   $("#ol-more")?.addEventListener("toggle", (e) => { if (e.target.open && window.Chart) trend(); });
-  lazy["sec-data"] = () => safe("charts", () => renderCharts(s, daily));
+  lazy["sec-data"] = () => safe("charts", () => renderCharts(s, daily, data));
   lazy["sec-event"] = () => { safe("prediction trend", () => renderPredTrend(data)); if ($("#ol-more")?.open) trend(); };
   const draw = () => Object.entries(lazy).forEach(([id, fn]) => $(`#${id}`)?.open && fn());
   window.Chart ? draw() : window.addEventListener("load", draw);
@@ -321,7 +340,7 @@ function render(data) {
 
 const lazy = {};
 
-function renderSummaries(s, coach, acts) {
+function renderSummaries(s, coach, acts, moods) {
   const r = coach.readiness || {};
   const pill = (t, cls = "") => `<span class="sx ${cls}">${t}</span>`;
   $("#x-coach").innerHTML = pill(`${r.score ?? "–"}`, `st-${esc(r.status || "")}`) + `<span class="sx-t">${esc(coach.headline || "")}</span>`
@@ -334,7 +353,9 @@ function renderSummaries(s, coach, acts) {
     return pill(`${esc(e.name)} · <b>${e.days_out} d</b> · ${esc((PHASE_META[e.phase] || [e.phase])[0])}${o ? ` · ${esc(o.on_track)}` : ""}`);
   }).join("");
   const m = s.recovery?.metrics || {}, f = s.fitness?.current || {};
-  $("#x-data").innerHTML = [["HRV", m.hrv?.d7, "ms"], ["RHR", m.rhr?.d7, ""], ["Sleep", m.sleep_h?.d7, "h", 1], ["CTL", f.ctl, ""], ["TSB", f.tsb, ""]]
+  const mood7 = lastDays({}, 7, s.today).map((x) => moods[x.date]).filter((v) => v != null);
+  const moodAvg = mood7.length ? mood7.reduce((a, b) => a + b, 0) / mood7.length : null;
+  $("#x-data").innerHTML = [["HRV", m.hrv?.d7, "ms"], ["RHR", m.rhr?.d7, ""], ["Sleep", m.sleep_h?.d7, "h", 1], ["CTL", f.ctl, ""], ["TSB", f.tsb, ""], ["Mood", moodAvg, MOOD_EMOJI[Math.round(moodAvg)] || "", 1]]
     .filter(([, v]) => v != null).map(([k, v, u, d]) => pill(`${k} <b>${num(v, d || 0)}</b>${u ? " " + u : ""}`)).join("");
   const wk = (s.weekly_volume || []).at(-1) || {};
   const last = acts[0];
@@ -744,7 +765,15 @@ function chart(id, config) {
   Chart.defaults.elements.line.borderWidth = 1.6;
   Chart.defaults.interaction = { mode: "index", intersect: false };
   config.options = { maintainAspectRatio: false, layout: { padding: { top: 12 } }, ...(config.options || {}) };
-  charts[id] = new Chart(document.getElementById(id), { ...config, plugins: [valueLabels] });
+  configs[id] = config;
+  const canvas = document.getElementById(id);
+  charts[id] = new Chart(canvas, { ...config, plugins: [valueLabels] });
+  if (!canvas.closest("dialog") && !canvas.parentElement.querySelector(".zoom-btn")) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "zoom-btn"; b.title = "Enlarge"; b.textContent = "⤢";
+    b.addEventListener("click", () => openZoom(id));
+    canvas.parentElement.appendChild(b);
+  }
 }
 
 // Prints absolute values on the chart: latest value at the end of each line, totals on stacked bars.
@@ -806,7 +835,7 @@ const valueLabels = {
 
 const ticks = { maxRotation: 0, autoSkipPadding: 12 };
 
-function renderCharts(s, daily) {
+function renderCharts(s, daily, data = {}) {
   const series = (s.fitness?.series || []).slice(-120);
   chart("chart-fitness", {
     data: {
@@ -859,5 +888,184 @@ function renderCharts(s, daily) {
     },
     options: { scales: { x: { stacked: true, ticks }, y: { stacked: true, title: { display: true, text: "hours" } }, y1: { position: "right", min: 0, max: 100, grid: { display: false }, title: { display: true, text: "score" } } },
       plugins: { valueLabels: { barTotals: true, fmt: (v) => (Math.round(v * 10) / 10).toString() } } },
+  });
+
+  const moods = data.mood || {}, notes = data.notes || {};
+  chart("chart-mood", {
+    data: {
+      labels: d60.map((x) => dateLabel(x.date)),
+      datasets: [
+        { type: "bar", label: "Mood", data: d60.map((x) => moods[x.date] ?? null), backgroundColor: d60.map((x) => MOOD_COLORS[moods[x.date]] || "transparent"), borderRadius: 2, yAxisID: "y", order: 3 },
+        { type: "line", label: "Body Battery high", data: d60.map((x) => x.bb_high ?? null), borderColor: COLORS.bike, spanGaps: true, tension: .3, yAxisID: "y1" },
+        { type: "line", label: "Stress avg", data: d60.map((x) => x.stress_avg ?? null), borderColor: COLORS.amber, spanGaps: true, tension: .3, yAxisID: "y1" },
+      ],
+    },
+    options: {
+      scales: { x: { ticks }, y: { min: 0, max: 5, ticks: { stepSize: 1, callback: (v) => MOOD_EMOJI[v] || "" }, title: { display: true, text: "mood" } },
+        y1: { position: "right", min: 0, max: 100, grid: { display: false }, title: { display: true, text: "score" } } },
+      plugins: { tooltip: { callbacks: {
+        label: (c) => c.dataset.label === "Mood" ? `Mood: ${c.parsed.y} ${MOOD_EMOJI[c.parsed.y] || ""}` : `${c.dataset.label}: ${c.parsed.y}`,
+        footer: (items) => wrapText(notes[d60[items[0]?.dataIndex]?.date]),
+      } } },
+    },
+  });
+}
+
+const wrapText = (s, n = 60) => (s ? String(s).match(new RegExp(`.{1,${n}}(\\s|$)`, "g")).map((x) => x.trim()) : []);
+
+// ------------------------------------------------------------------ enlarge & compare dialogs
+const cloneCfg = (o) => (Array.isArray(o) ? o.map(cloneCfg)
+  : o && typeof o === "object" && Object.getPrototypeOf(o) === Object.prototype ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, cloneCfg(v)])) : o);
+
+function openZoom(id) {
+  const cfg = configs[id];
+  if (!cfg) return;
+  const h2 = document.getElementById(id).closest(".panel")?.querySelector("h2")?.cloneNode(true);
+  h2?.querySelectorAll(".info, [data-term], [data-src], .src, select, button").forEach((x) => x.remove());
+  $("#zoom-title").innerHTML = h2 ? h2.innerHTML : "";
+  $("#zoom").showModal();
+  const big = cloneCfg({ type: cfg.type, data: cfg.data, options: cfg.options });
+  big.data.datasets.forEach((d) => { if ((d.type || cfg.type) === "line" && !d.noLabel) d.pointRadius = 1.5; });
+  chart("chart-zoom", big);
+}
+
+function setupDialogs() {
+  document.querySelectorAll("dialog.modal").forEach((d) => {
+    d.addEventListener("click", (e) => { if (e.target === d || e.target.closest(".modal-x")) d.close(); });
+    d.addEventListener("close", () => d.querySelectorAll("canvas").forEach((c) => { charts[c.id]?.destroy(); delete charts[c.id]; }));
+  });
+  document.querySelectorAll(".cmp-open").forEach((b) => b.addEventListener("click", openCompare));
+  $("#cmp-list").addEventListener("change", drawCompare);
+  ["#cmp-from", "#cmp-to", "#cmp-smooth", "#cmp-norm"].forEach((s) => $(s).addEventListener("change", drawCompare));
+  $(".cmp-pre").addEventListener("click", (e) => {
+    const days = e.target.dataset?.days;
+    if (days == null || !cmp) return;
+    $("#cmp-to").value = cmp.days.at(-1);
+    $("#cmp-from").value = Number(days) ? addDays(cmp.days.at(-1), 1 - Number(days)) : cmp.days[0];
+    drawCompare();
+  });
+}
+
+const CMP_KEY = "endurance-coach-compare";
+const PALETTE = ["#4cc2ff", "#ff7a45", "#3ecf7a", "#f0b445", "#b58cff", "#34d1bf", "#ff6262", "#ff9ad5", "#9be15d", "#e3e8ee", "#5d7bff", "#c9a26b"];
+const clockH = (t) => { const [h, m] = String(t || "").split(":").map(Number); if (t == null || Number.isNaN(h)) return null; const v = h + (m || 0) / 60; return v < 12 ? v + 24 : v; };
+const fmtClock = (v) => { const mins = Math.round(v * 60); return `${String(Math.floor(mins / 60) % 24).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`; };
+const UNIT_FMT = { time: fmtSec, clock: fmtClock };
+// [key, label, unit (= shared y axis), group]
+const METRICS = [
+  ["hrv", "HRV (night)", "ms", "Recovery"], ["hrv_weekly", "HRV 7-day", "ms", "Recovery"], ["rhr", "Resting HR", "bpm", "Recovery"],
+  ["readiness", "Training readiness", "score", "Recovery"], ["bb_high", "Body Battery high", "score", "Recovery"], ["bb_low", "Body Battery low", "score", "Recovery"],
+  ["stress_avg", "Stress avg", "score", "Recovery"],
+  ["sleep_h", "Sleep duration", "h", "Sleep"], ["sleep_deep_h", "Deep sleep", "h", "Sleep"], ["sleep_rem_h", "REM sleep", "h", "Sleep"],
+  ["sleep_light_h", "Light sleep", "h", "Sleep"], ["sleep_score", "Sleep score", "score", "Sleep"], ["sleep_start", "Bedtime", "clock", "Sleep"],
+  ["mood", "Mood check-in (1–5)", "mood", "You"],
+  ["load", "Daily load", "load", "Training"], ["ctl", "CTL fitness", "CTL/ATL/TSB", "Training"], ["atl", "ATL fatigue", "CTL/ATL/TSB", "Training"],
+  ["tsb", "TSB form", "CTL/ATL/TSB", "Training"], ["h_total", "Training time", "h/day", "Training"], ["h_run", "Run time", "h/day", "Training"],
+  ["h_bike", "Bike time", "h/day", "Training"], ["h_swim", "Swim time", "h/day", "Training"], ["km_run", "Run distance", "km", "Training"],
+  ["km_bike", "Bike distance", "km", "Training"], ["km_swim", "Swim distance", "km", "Training"],
+  ["vo2max_run", "VO₂max run", "VO₂max", "Fitness"], ["vo2max_bike", "VO₂max bike", "VO₂max", "Fitness"],
+  ["marathon_s", "Marathon prediction", "time", "Fitness"], ["half_s", "Half prediction", "time", "Fitness"],
+  ["10k_s", "10 k prediction", "time", "Fitness"], ["5k_s", "5 k prediction", "time", "Fitness"],
+  ["steps", "Steps", "steps", "Activity"],
+];
+let cmp = null;
+
+function buildCompare(data) {
+  const vals = {}, put = (k, d, v) => { if (v != null && !Number.isNaN(Number(v))) (vals[k] ||= {})[d] = Number(v); };
+  const meta = METRICS.map(([key, label, unit, group]) => ({ key, label, unit, group }));
+  const known = new Set(meta.map((m) => m.key));
+  Object.entries(data.daily || {}).forEach(([d, x]) => Object.entries(x || {}).forEach(([k, v]) => {
+    if (k === "sleep_start") return put(k, d, clockH(v));
+    if (typeof v !== "number") return;
+    put(k, d, v);
+    if (!known.has(k)) { known.add(k); meta.push({ key: k, label: humanize(k), unit: k, group: "More Garmin" }); }
+  }));
+  Object.entries(data.daily || {}).forEach(([d, x]) => {  // light sleep is derived when Garmin omits it
+    if (x?.sleep_light_h == null && x?.sleep_h != null) put("sleep_light_h", d, Math.max(0, x.sleep_h - (x.sleep_deep_h || 0) - (x.sleep_rem_h || 0)));
+  });
+  Object.entries(data.mood || {}).forEach(([d, v]) => put("mood", d, v));
+  (data.summary?.fitness?.series || []).forEach((x) => ["load", "ctl", "atl", "tsb"].forEach((k) => put(k, x.date, x[k])));
+  Object.entries(data.race_prediction_history || {}).forEach(([d, x]) => ["marathon_s", "half_s", "10k_s", "5k_s"].forEach((k) => put(k, d, x?.[k])));
+  const add = (k, d, v) => { (vals[k] ||= {})[d] = (vals[k][d] || 0) + v; };
+  Object.values(data.activities || {}).forEach((a) => {
+    if (!a.date) return;
+    const h = (a.duration_min || 0) / 60;
+    add("h_total", a.date, h);
+    if (["run", "bike", "swim"].includes(a.sport)) { add(`h_${a.sport}`, a.date, h); if (a.distance_km) add(`km_${a.sport}`, a.date, a.distance_km); }
+  });
+  const all = Object.values(vals).flatMap((m) => Object.keys(m)).sort();
+  const end = data.summary?.today || all.at(-1), days = [];
+  for (let d = all[0] || end; d && d <= end; d = addDays(d, 1)) days.push(d);
+  // activity sums: days without training count as 0
+  ["h_total", "h_run", "h_bike", "h_swim", "km_run", "km_bike", "km_swim"].forEach((k) => { if (vals[k]) days.forEach((d) => { vals[k][d] ??= 0; }); });
+  const list = meta.filter((m) => vals[m.key]);
+  return { days, vals, list, notes: data.notes || {} };
+}
+
+function openCompare() {
+  if (!session.data) return;
+  cmp = buildCompare(session.data);
+  const saved = JSON.parse(localStorage.getItem(CMP_KEY) || "{}");
+  const keys = new Set((saved.keys || ["hrv", "sleep_score", "mood", "ctl"]).filter((k) => cmp.vals[k]));
+  const groups = [...new Set(cmp.list.map((m) => m.group))];
+  $("#cmp-list").innerHTML = groups.map((g) => `<div class="cmp-g"><div class="cmp-gh">${esc(g)}</div>${cmp.list.filter((m) => m.group === g).map((m) => `
+    <label><input type="checkbox" value="${esc(m.key)}" ${keys.has(m.key) ? "checked" : ""}/><i></i>${esc(m.label)}</label>`).join("")}</div>`).join("");
+  const end = cmp.days.at(-1);
+  $("#cmp-to").value = end;
+  $("#cmp-from").value = addDays(end, -(saved.span || 90) + 1) < cmp.days[0] ? cmp.days[0] : addDays(end, -(saved.span || 90) + 1);
+  $("#cmp-from").min = $("#cmp-to").min = cmp.days[0];
+  $("#cmp-from").max = $("#cmp-to").max = end;
+  $("#cmp-smooth").checked = Boolean(saved.smooth);
+  $("#cmp-norm").checked = Boolean(saved.norm);
+  $("#cmp").showModal();
+  drawCompare();
+}
+
+function drawCompare() {
+  if (!cmp || !$("#cmp").open) return;
+  let from = $("#cmp-from").value || cmp.days[0], to = $("#cmp-to").value || cmp.days.at(-1);
+  if (from > to) [from, to] = [to, from];
+  const days = cmp.days.filter((d) => d >= from && d <= to);
+  const checked = [...$("#cmp-list").querySelectorAll("input:checked")];
+  const keys = checked.map((x) => x.value);
+  const color = (k) => PALETTE[keys.indexOf(k) % PALETTE.length];  // by selection order: no two visible lines share a colour
+  $("#cmp-list").querySelectorAll("input").forEach((x) => { x.nextElementSibling.style.background = x.checked ? color(x.value) : "var(--line)"; });
+  const smooth = $("#cmp-smooth").checked, norm = $("#cmp-norm").checked;
+  const span = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+  localStorage.setItem(CMP_KEY, JSON.stringify({ keys, smooth, norm, span }));
+  const units = [...new Set(keys.map((k) => cmp.list.find((m) => m.key === k).unit))];
+  const datasets = keys.map((k) => {
+    const m = cmp.list.find((x) => x.key === k), src = cmp.vals[k];
+    let raw = days.map((d) => src[d] ?? null);
+    if (smooth) raw = raw.map((_, i) => { const w = raw.slice(Math.max(0, i - 6), i + 1).filter((v) => v != null); return w.length ? w.reduce((a, b) => a + b, 0) / w.length : null; });
+    const present = raw.filter((v) => v != null), lo = Math.min(...present), hi = Math.max(...present);
+    const fmt = (v) => (UNIT_FMT[m.unit] || ((x) => (Math.abs(x) >= 100 ? Math.round(x) : Math.round(x * 10) / 10)))(v);
+    return {
+      label: m.label, raw, fmt, unit: m.unit, borderColor: color(k), backgroundColor: color(k),
+      data: norm ? raw.map((v) => (v == null ? null : hi > lo ? ((v - lo) / (hi - lo)) * 100 : 50)) : raw,
+      yAxisID: norm ? "y" : `u${units.indexOf(m.unit)}`, spanGaps: true, cubicInterpolationMode: "monotone",
+      pointRadius: days.length <= 120 || k === "mood" ? 2 : 0, borderWidth: 1.8,
+    };
+  });
+  const scales = { x: { ticks } };
+  if (norm) scales.y = { min: 0, max: 100, title: { display: true, text: "% of range in period" } };
+  else units.forEach((u, i) => {
+    scales[`u${i}`] = { position: i % 2 ? "right" : "left", grid: { display: i === 0 }, title: { display: true, text: u },
+      ticks: { callback: (v) => (UNIT_FMT[u] ? UNIT_FMT[u](v) : v) }, ...(u === "mood" ? { min: 1, max: 5 } : {}) };
+  });
+  chart("chart-cmp", {
+    type: "line",
+    data: { labels: days.map((d) => dateLabel(d) + (span > 300 ? ` ${d.slice(2, 4)}` : "")), datasets },
+    options: {
+      scales,
+      plugins: {
+        valueLabels: { fmt: (v, ds) => { const last = ds.raw.filter((x) => x != null).at(-1); return last == null ? "" : ds.fmt(last); } },
+        tooltip: { callbacks: {
+          title: (items) => new Date(days[items[0].dataIndex] + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" }),
+          label: (c) => `${c.dataset.label}: ${c.dataset.raw[c.dataIndex] == null ? "–" : c.dataset.fmt(c.dataset.raw[c.dataIndex])}`,
+          footer: (items) => wrapText(cmp.notes[days[items[0]?.dataIndex]]),
+        } },
+      },
+    },
   });
 }

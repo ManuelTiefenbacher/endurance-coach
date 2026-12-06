@@ -57,6 +57,14 @@ def local_today(config: dict[str, Any]) -> date:
     return datetime.now(ZoneInfo(tz)).date()
 
 
+def parse_mood(value: Any) -> int | None:
+    try:
+        mood = int(value)
+    except (TypeError, ValueError):
+        return None
+    return mood if 1 <= mood <= 5 else None
+
+
 def prune(store: dict[str, Any], today: date) -> None:
     cutoff = (today - timedelta(days=RETENTION_DAYS)).isoformat()
     store["daily"] = {d: v for d, v in store.get("daily", {}).items() if d >= cutoff}
@@ -140,7 +148,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--days", type=int, help="days to (re)sync; default 3, or 120 on first run")
     parser.add_argument("--note", default="", help="how you feel today - passed to the AI coach")
-    parser.add_argument("--note-enc", default="", help="note encrypted by the dashboard (JSON envelope)")
+    parser.add_argument("--note-enc", default="", help="note/mood encrypted by the dashboard (JSON envelope)")
+    parser.add_argument("--mood", type=int, choices=range(1, 6), help="self-rated mood 1 (awful) - 5 (great)")
     parser.add_argument("--no-ai", action="store_true", help="skip the AI, use rule-based advice")
     parser.add_argument("--no-sync", action="store_true", help="skip Garmin sync, recompute from stored data")
     parser.add_argument("--demo", action="store_true", help="use synthetic data instead of Garmin")
@@ -167,14 +176,18 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_sync:
             sync_garmin(store, args.days, today)
 
-    note = args.note.strip()
+    note, mood = args.note.strip(), args.mood
     if args.note_enc.strip():
         try:
-            note = str(crypto.decrypt_json(json.loads(args.note_enc), password).get("note", "")).strip() or note
+            sent = crypto.decrypt_json(json.loads(args.note_enc), password)
+            note = str(sent.get("note") or "").strip() or note
+            mood = parse_mood(sent.get("mood")) or mood
         except Exception as exc:  # noqa: BLE001
             log.warning("Could not decrypt the dashboard note: %s", exc)
     if note:
         store.setdefault("notes", {})[today.isoformat()] = note[:1000]
+    if mood:
+        store.setdefault("mood", {})[today.isoformat()] = mood
 
     summary = metrics.build_summary(store, config, today)
     result = run_coach(store, summary, config, today, use_ai=not args.no_ai)

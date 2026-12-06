@@ -277,11 +277,13 @@ def test_dashboard_note_and_dispatch_token(tmp_path, monkeypatch):
     monkeypatch.setenv("DISPATCH_TOKEN", "github_pat_x")
     monkeypatch.setenv("GITHUB_REPOSITORY", "me/coach")
     monkeypatch.setattr(pipeline, "DEMO_STORE_PATH", tmp_path / "store.enc")
-    note_enc = json.dumps(crypto.encrypt_json({"note": "legs sore"}, "pw", iterations=1000))
+    note_enc = json.dumps(crypto.encrypt_json({"note": "legs sore", "mood": "2"}, "pw", iterations=1000))
     site = tmp_path / "site"
     assert pipeline.main(["--demo", "--no-ai", "--today", "2026-12-06", "--note-enc", note_enc, "--site", str(site)]) == 0
     store = crypto.load_encrypted(tmp_path / "store.enc", "pw")
     assert store["notes"]["2026-12-06"] == "legs sore"
+    assert store["mood"]["2026-12-06"] == 2
+    assert pipeline.parse_mood(9) is None and pipeline.parse_mood(None) is None
     assert crypto.load_encrypted(site / "dispatch.enc", "pw") == {"token": "github_pat_x", "repo": "me/coach"}
     assert "app.js?v=" in (site / "index.html").read_text(encoding="utf-8")
 

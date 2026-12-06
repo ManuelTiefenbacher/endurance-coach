@@ -27,12 +27,16 @@
       <div class="brand">Endurance<b>Coach</b></div>
       <div id="legend" class="legend"></div>
       <div class="meta"><span id="updated"></span></div>
+      <button class="btn ghost cmp-open" type="button" title="Compare any metrics over a custom time range">📈 Compare data</button>
       <button id="lock-btn" class="btn ghost" type="button" title="Lock">🔒</button>
     </header>
 
     <section id="focus" class="focus-bar" hidden></section>
 
     <form id="feel" class="feel">
+      <div id="mood" class="mood" role="radiogroup" aria-label="Mood today" title="How is your mood today? Tracked over time and given to the coach">
+        <span class="mood-l">Mood</span><button type="button" data-mood="1" title="1 · awful">😫</button><button type="button" data-mood="2" title="2 · low">😕</button><button type="button" data-mood="3" title="3 · okay">😐</button><button type="button" data-mood="4" title="4 · good">🙂</button><button type="button" data-mood="5" title="5 · great">😄</button>
+      </div>
       <input id="feel-text" type="text" maxlength="1000" placeholder="How do you feel today? (sleep, soreness, mood, illness…) – the coach will update its advice" autocomplete="off" />
       <button id="feel-send" class="btn" type="submit">Update coach</button>
       <a id="feel-link" class="btn ghost" target="_blank" rel="noopener" hidden>Run on GitHub</a>
@@ -87,6 +91,8 @@
           <article class="panel"><h2>Weekly volume <i data-term="phase"></i> <span class="hint">hours</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-volume"></canvas></div></article>
           <article class="panel"><h2>HRV <i data-term="hrvScience"></i> · Resting HR <i data-term="rhr"></i> <span class="hint">60 d</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-hrv"></canvas></div></article>
           <article class="panel"><h2>Sleep <i data-term="sleepStages"></i> <span class="hint">30 d</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-sleep"></canvas></div></article>
+          <article class="panel"><h2>Mood · Body Battery · Stress <span class="hint">60 d · mood 1–5 from your check-ins</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-mood"></canvas></div></article>
+          <article class="panel cmp-tile"><h2>Compare data</h2><p class="small">Pick any metrics – HRV, sleep, mood, load, race predictions, stress… – and compare them over a custom time range.</p><button class="btn cmp-open" type="button">📈 Open comparison</button></article>
         </section>
       </div>
     </details>
@@ -102,5 +108,28 @@
       </div>
     </details>
   </main>
+
+  <dialog id="zoom" class="modal">
+    <div class="modal-h"><h2 id="zoom-title"></h2><button class="btn ghost modal-x" type="button" title="Close (Esc)">✕</button></div>
+    <div class="modal-chart"><canvas id="chart-zoom"></canvas></div>
+  </dialog>
+
+  <dialog id="cmp" class="modal">
+    <div class="modal-h">
+      <h2>Compare data</h2>
+      <div class="cmp-ctl">
+        <label>From <input id="cmp-from" type="date" /></label>
+        <label>To <input id="cmp-to" type="date" /></label>
+        <span class="cmp-pre"><button type="button" data-days="30">30 d</button><button type="button" data-days="90">90 d</button><button type="button" data-days="180">6 m</button><button type="button" data-days="365">1 y</button><button type="button" data-days="0">All</button></span>
+        <label title="7-day rolling average"><input id="cmp-smooth" type="checkbox" /> 7-day avg</label>
+        <label title="Scale every series to 0–100 % of its range in the chosen period, to compare shapes"><input id="cmp-norm" type="checkbox" /> Normalise</label>
+      </div>
+      <button class="btn ghost modal-x" type="button" title="Close (Esc)">✕</button>
+    </div>
+    <div class="cmp-body">
+      <div id="cmp-list" class="cmp-list"></div>
+      <div class="modal-chart"><canvas id="chart-cmp"></canvas></div>
+    </div>
+  </dialog>
 </body>
 </html>
