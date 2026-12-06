@@ -13,9 +13,8 @@
 <body>
   <section id="lock" class="lock">
     <form id="unlock-form" class="lock-card">
-      <h1>🏃‍♂️🚴‍♂️🏊‍♂️ Endurance Coach</h1>
-      <p class="muted">Your data is encrypted. Enter the dashboard password.</p>
-      <input id="password" type="password" autocomplete="current-password" placeholder="Password" required autofocus />
+      <div class="brand">Endurance<b>Coach</b></div>
+      <input id="password" type="password" autocomplete="current-password" placeholder="Dashboard password" required autofocus />
       <label class="remember"><input id="remember" type="checkbox" /> Remember on this device</label>
       <button type="submit">Unlock</button>
       <p id="lock-error" class="error" hidden></p>
@@ -24,51 +23,44 @@
 
   <main id="app" hidden>
     <header class="topbar">
-      <div>
-        <h1>Endurance Coach</h1>
-        <span id="updated" class="muted"></span>
-      </div>
-      <div class="actions">
-        <a id="log-feeling" class="btn" target="_blank" rel="noopener">✍️ Log how I feel / re-sync</a>
-        <button id="lock-btn" class="btn ghost" type="button">Lock</button>
-      </div>
+      <div class="brand">Endurance<b>Coach</b></div>
+      <div id="races" class="races"></div>
+      <div class="meta"><span id="updated"></span></div>
+      <a id="log-feeling" class="btn" target="_blank" rel="noopener">Log feeling / sync</a>
+      <button id="lock-btn" class="btn ghost" type="button" title="Lock">🔒</button>
     </header>
 
-    <section id="events" class="grid events"></section>
-
-    <section class="grid two">
-      <article class="card" id="coach-card"></article>
-      <article class="card" id="today-card"></article>
+    <section class="row r-top">
+      <article class="panel" id="coach-card"></article>
+      <article class="panel" id="today-card"></article>
+      <article class="panel">
+        <h2>Next days</h2>
+        <div id="plan" class="plan"></div>
+      </article>
     </section>
 
-    <section class="card">
-      <h2>Next days</h2>
-      <div id="plan" class="plan"></div>
+    <section id="kpis" class="kpis"></section>
+
+    <section class="row r-charts">
+      <article class="panel"><h2>Fitness · Fatigue · Form <span class="hint">120 d</span></h2><div class="chart"><canvas id="chart-fitness"></canvas></div></article>
+      <article class="panel"><h2>Weekly volume <span class="hint">hours</span></h2><div class="chart"><canvas id="chart-volume"></canvas></div></article>
+      <article class="panel"><h2>HRV · Resting HR <span class="hint">60 d</span></h2><div class="chart"><canvas id="chart-hrv"></canvas></div></article>
+      <article class="panel"><h2>Sleep <span class="hint">30 d</span></h2><div class="chart"><canvas id="chart-sleep"></canvas></div></article>
     </section>
 
-    <section id="kpis" class="grid kpis"></section>
-
-    <section class="grid two">
-      <article class="card"><h2>Fitness · Fatigue · Form</h2><canvas id="chart-fitness"></canvas></article>
-      <article class="card"><h2>Weekly volume (hours)</h2><canvas id="chart-volume"></canvas></article>
-      <article class="card"><h2>HRV &amp; resting HR</h2><canvas id="chart-hrv"></canvas></article>
-      <article class="card"><h2>Sleep</h2><canvas id="chart-sleep"></canvas></article>
-    </section>
-
-    <section class="grid two">
-      <article class="card"><h2>Health &amp; recovery tips</h2><ul id="tips" class="tips"></ul></article>
-      <article class="card"><h2>Race outlook</h2><div id="outlook"></div></article>
-    </section>
-
-    <section class="card">
-      <h2>Recent activities</h2>
-      <div class="table-wrap"><table id="activities"></table></div>
-    </section>
-
-    <section class="card">
-      <h2>Coach history</h2>
-      <select id="history-select"></select>
-      <div id="history"></div>
+    <section class="row r-bottom">
+      <article class="panel">
+        <h2>Activities <span class="hint" id="act-count"></span></h2>
+        <div class="table-wrap"><table id="activities"></table></div>
+      </article>
+      <div class="stack">
+        <article class="panel"><h2>Race outlook</h2><div id="outlook"></div></article>
+        <article class="panel"><h2>Health &amp; recovery</h2><ul id="tips" class="tips"></ul></article>
+        <article class="panel">
+          <h2>Coach history <select id="history-select"></select></h2>
+          <div id="history"></div>
+        </article>
+      </div>
     </section>
   </main>
 </body>

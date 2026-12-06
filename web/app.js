@@ -1,27 +1,40 @@
 "use strict";
 
 const PW_KEY = "endurance-coach-pw";
-const SPORT_COLORS = { run: "#ff7a45", bike: "#3fb6ff", swim: "#36d6c3", strength: "#b78bff", other: "#8b98a5" };
+const COLORS = { run: "#ff7a45", bike: "#4cc2ff", swim: "#34d1bf", strength: "#b58cff", other: "#7d8a98", green: "#3ecf7a", amber: "#f0b445", red: "#ff6262", muted: "#7d8a98" };
 const charts = {};
 
 // ------------------------------------------------------------------ helpers
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-const fmtMin = (m) => (m == null ? "–" : m >= 60 ? `${Math.floor(m / 60)}h${String(Math.round(m % 60)).padStart(2, "0")}` : `${Math.round(m)}′`);
+const num = (v, d = 0) => (v == null || Number.isNaN(v) ? "–" : Number(v).toFixed(d));
+const fmtMin = (m) => (m == null ? "–" : m >= 60 ? `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, "0")}h` : `${Math.round(m)}′`);
 const fmtPace = (p) => { if (p == null) return "–"; const m = Math.floor(p); return `${m}:${String(Math.round((p - m) * 60)).padStart(2, "0")}`; };
 const fmtSec = (s) => { if (s == null) return "–"; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = Math.round(s % 60); return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`; };
-const shortDate = (iso) => new Date(iso + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
-const statusColor = { green: "var(--green)", amber: "var(--amber)", red: "var(--red)" };
+const parseHms = (t) => (t ? String(t).split(":").reduce((a, p) => a * 60 + Number(p), 0) : null);
+const dayLabel = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+const dateLabel = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const statusColor = { green: COLORS.green, amber: COLORS.amber, red: COLORS.red };
+const humanize = (s) => String(s ?? "").replace(/_\d+$/, "").replace(/_/g, " ").toLowerCase();
 
 async function decrypt(envelope, password) {
-  const enc = new TextEncoder();
-  const material = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
   const key = await crypto.subtle.deriveKey(
     { name: "PBKDF2", salt: b64(envelope.salt), iterations: envelope.iter, hash: "SHA-256" },
     material, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(envelope.iv) }, key, b64(envelope.ct));
   return JSON.parse(new TextDecoder().decode(plain));
+}
+
+function spark(values, color = COLORS.muted, { fill = true } = {}) {
+  const pts = values.map((v, i) => [i, v]).filter(([, v]) => v != null && !Number.isNaN(v));
+  if (pts.length < 2) return "<svg></svg>";
+  const ys = pts.map(([, v]) => v);
+  const min = Math.min(...ys), max = Math.max(...ys), span = max - min || 1, n = values.length - 1 || 1;
+  const xy = pts.map(([i, v]) => `${((i / n) * 100).toFixed(2)},${(22 - ((v - min) / span) * 19 - 1.5).toFixed(2)}`);
+  const area = fill ? `<polygon points="${xy[0].split(",")[0]},24 ${xy.join(" ")} ${xy.at(-1).split(",")[0]},24" fill="${color}" opacity=".12"/>` : "";
+  return `<svg viewBox="0 0 100 24" preserveAspectRatio="none">${area}<polyline points="${xy.join(" ")}" fill="none" stroke="${color}" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
 // ------------------------------------------------------------------ unlock
@@ -51,7 +64,6 @@ $("#lock-btn").addEventListener("click", () => { localStorage.removeItem(PW_KEY)
 window.addEventListener("DOMContentLoaded", () => {
   const saved = localStorage.getItem(PW_KEY);
   if (saved) unlock(saved, true).catch(() => localStorage.removeItem(PW_KEY));
-  // Link to the GitHub workflow (works for https://<user>.github.io/<repo>/)
   const m = location.hostname.match(/^([^.]+)\.github\.io$/);
   const repo = location.pathname.split("/").filter(Boolean)[0];
   const link = $("#log-feeling");
@@ -63,141 +75,67 @@ window.addEventListener("DOMContentLoaded", () => {
 function render(data) {
   const s = data.summary || {};
   const coach = data.coach || {};
-  $("#updated").textContent = `Updated ${new Date(data.updated_at).toLocaleString()} · coach: ${coach.source || "–"}`;
-  renderEvents(s.events || []);
+  const daily = data.daily || {};
+  const acts = Object.values(data.activities || {}).sort((a, b) => (b.start || "").localeCompare(a.start || ""));
+  $("#updated").textContent = `${new Date(data.updated_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · ${coach.source === "fallback" ? "rule-based" : coach.source || "–"}`;
+  renderRaces(s.events || []);
   renderCoach(coach);
   renderPlan(coach.plan || []);
-  renderKpis(s, data);
+  renderKpis(s, daily, data);
+  renderOutlook(coach.race_outlook || [], s.events || [], data.race_predictions || {});
   renderTips(coach.health_tips || []);
-  renderOutlook(coach.race_outlook || []);
-  renderActivities(Object.values(data.activities || {}));
+  renderActivities(acts);
   renderHistory(data.coach_history || {});
-  if (window.Chart) renderCharts(s, data.daily || {});
-  else window.addEventListener("load", () => renderCharts(s, data.daily || {}));
+  const draw = () => renderCharts(s, daily);
+  window.Chart ? draw() : window.addEventListener("load", draw);
 }
 
-function renderEvents(events) {
-  $("#events").innerHTML = events.filter((e) => e.days_out >= -14).map((e) => `
-    <article class="card event">
-      <h2>${esc(e.priority)} race</h2>
-      <h3>${esc(e.name)}</h3>
-      <div class="countdown">${e.days_out >= 0 ? `${e.days_out} days` : "Done 🎉"}</div>
-      <div class="muted">${shortDate(e.date)} · ${e.weeks_out} weeks</div>
-      <div style="margin-top:.5rem">
-        <span class="pill">Phase: ${esc(e.phase)}</span>
-        ${e.goal_time ? `<span class="pill">Goal ${esc(e.goal_time)}</span>` : ""}
-        ${e.goal_pace_per_km ? `<span class="pill">${esc(e.goal_pace_per_km)}/km</span>` : ""}
-      </div>
-    </article>`).join("");
+function renderRaces(events) {
+  $("#races").innerHTML = events.filter((e) => e.days_out >= -14).map((e) => `
+    <div class="race" title="${esc(e.name)} · ${esc(e.date)} · phase: ${esc(e.phase)}">
+      <span class="d">${e.days_out >= 0 ? `${e.days_out}d` : "✓"}</span>
+      <span class="n">${esc(e.name)}</span>
+      <span class="x">${dateLabel(e.date)} · ${esc(e.phase)}${e.goal_time ? ` · goal ${esc(e.goal_time)}` : ""}${e.goal_pace_per_km ? ` (${esc(e.goal_pace_per_km)}/km)` : ""}</span>
+    </div>`).join("");
 }
 
-function workoutHtml(w, big = false) {
-  if (!w) return "<p class='muted'>No workout.</p>";
-  return `
-    <div class="workout">
-      <span class="sport ${esc(w.sport)}">${esc(w.sport)}</span> · <span class="muted">${esc(w.intensity)} · ${fmtMin(w.duration_min)}</span>
-      <div class="title">${esc(w.title)}</div>
-      ${big ? `<pre>${esc(w.structure)}</pre><p class="muted">${esc(w.purpose)}</p>` : ""}
-    </div>`;
+function workoutMeta(w) {
+  return `<div class="w-meta"><span class="tag s-${esc(w.sport)}">${esc(w.sport)}</span><span class="tag i-${esc(w.intensity)}">${esc(w.intensity)}</span><span class="muted">${fmtMin(w.duration_min)} · ${dayLabel(w.date)}</span></div>`;
 }
 
 function renderCoach(c) {
   const r = c.readiness || {};
   $("#coach-card").innerHTML = `
     <h2>Coach</h2>
-    <div class="headline">${esc(c.headline)}</div>
-    <div class="readiness">
-      <div class="gauge" style="--pct:${r.score ?? 0};--col:${statusColor[r.status] || "var(--amber)"}"><span>${r.score ?? "–"}</span></div>
-      <div>${esc(r.summary)}</div>
+    <div class="coach-head">
+      <div class="gauge" style="--pct:${r.score ?? 0};--col:${statusColor[r.status] || COLORS.amber}"><span>${r.score ?? "–"}</span></div>
+      <div><div class="headline">${esc(c.headline)}</div><div class="small">${esc(r.summary)}</div></div>
     </div>
-    ${c.weekly_focus ? `<p><b>This week:</b> ${esc(c.weekly_focus)}</p>` : ""}
-    ${(c.warnings || []).map((w) => `<div class="warn">⚠️ ${esc(w)}</div>`).join("")}`;
-  $("#today-card").innerHTML = `<h2>Today</h2>${workoutHtml(c.today, true)}`;
+    ${c.weekly_focus ? `<div class="focus"><span class="muted">Week focus ·</span> ${esc(c.weekly_focus)}</div>` : ""}
+    ${(c.warnings || []).map((w) => `<div class="warn">${esc(w)}</div>`).join("")}`;
+  const w = c.today;
+  $("#today-card").innerHTML = w ? `
+    <h2>Today</h2>${workoutMeta(w)}
+    <div class="w-title">${esc(w.title)}</div>
+    <pre class="w-struct">${esc(w.structure)}</pre>
+    <div class="small">${esc(w.purpose)}</div>` : "<h2>Today</h2><p class='muted'>–</p>";
 }
 
 function renderPlan(plan) {
   $("#plan").innerHTML = plan.length ? plan.map((w) => `
-    <div class="day">
-      <div class="muted">${shortDate(w.date)}</div>
-      ${workoutHtml(w)}
-      <details><summary>Details</summary><pre>${esc(w.structure)}</pre><p class="muted">${esc(w.purpose)}</p></details>
-    </div>`).join("") : "<p class='muted'>No plan available (AI coach disabled or failed).</p>";
+    <details>
+      <summary>
+        <span class="muted">${dayLabel(w.date)}</span>
+        <span class="tag s-${esc(w.sport)}">${esc(w.sport)}</span>
+        <span class="t">${esc(w.title)}</span>
+        <span class="dur">${w.duration_min ? fmtMin(w.duration_min) : ""}</span>
+        <span class="int i-${esc(w.intensity)}">${esc(w.intensity)}</span>
+      </summary>
+      <div class="body"><pre class="w-struct">${esc(w.structure)}</pre><div class="small">${esc(w.purpose)}</div></div>
+    </details>`).join("") : "<p class='muted'>Plan is generated by the AI coach. Add ANTHROPIC_API_KEY to enable it.</p>";
 }
 
-function kpi(label, value, sub = "", cls = "") {
-  return `<div class="card kpi"><h2>${label}</h2><div class="value ${cls}">${value ?? "–"}</div><div class="sub">${sub}</div></div>`;
-}
-
-function renderKpis(s, data) {
-  const f = (s.fitness || {}).current || {};
-  const m = ((s.recovery || {}).metrics) || {};
-  const trend = (k, higherIsBetter = true) => {
-    const x = m[k] || {};
-    if (x.d7 == null || x.d28 == null) return ["", ""];
-    const diff = x.d7 - x.d28;
-    const good = higherIsBetter ? diff >= 0 : diff <= 0;
-    return [`${diff >= 0 ? "▲" : "▼"} ${Math.abs(diff).toFixed(1)} vs 28d (${x.d28})`, good ? "up" : "down"];
-  };
-  const [hrvSub, hrvCls] = trend("hrv");
-  const [rhrSub, rhrCls] = trend("rhr", false);
-  const [slSub, slCls] = trend("sleep_h");
-  const p = data.race_predictions || {};
-  const tsbCls = f.tsb < -25 ? "down" : f.tsb > 5 ? "up" : "";
-  $("#kpis").innerHTML = [
-    kpi("Fitness (CTL)", f.ctl, "42-day load"),
-    kpi("Fatigue (ATL)", f.atl, "7-day load"),
-    kpi("Form (TSB)", f.tsb, "fresh > 0 > tired", tsbCls),
-    kpi("HRV 7d", m.hrv?.d7, hrvSub, hrvCls),
-    kpi("Resting HR 7d", m.rhr?.d7, rhrSub, rhrCls),
-    kpi("Sleep 7d (h)", m.sleep_h?.d7, slSub, slCls),
-    kpi("VO₂max run / bike", `${s.latest_vo2max?.run ?? "–"} / ${s.latest_vo2max?.bike ?? "–"}`, "Garmin estimate"),
-    kpi("Marathon prediction", fmtSec(p.marathon_s), `Half ${fmtSec(p.half_s)} · 10k ${fmtSec(p["10k_s"])}`),
-  ].join("");
-}
-
-function renderTips(tips) {
-  $("#tips").innerHTML = tips.map((t) => `<li><b>${esc(t.category)}:</b> ${esc(t.tip)}</li>`).join("") || "<li class='muted'>No tips.</li>";
-}
-
-function renderOutlook(items) {
-  $("#outlook").innerHTML = items.map((o) => `
-    <div class="outlook-item"><b>${esc(o.event)}</b> <span class="pill">${esc(o.on_track)}</span>
-    <div>${esc(o.assessment)}</div><div class="muted">Focus: ${esc(o.key_focus)}</div></div>`).join("") || "<p class='muted'>–</p>";
-}
-
-function renderActivities(acts) {
-  acts.sort((a, b) => (b.start || "").localeCompare(a.start || ""));
-  const paceStr = (a) => a.pace == null ? "–" : a.sport === "bike" ? `${a.pace} km/h` : a.sport === "swim" ? `${fmtPace(a.pace)}/100m` : `${fmtPace(a.pace)}/km`;
-  $("#activities").innerHTML = `
-    <tr><th>Date</th><th>Sport</th><th>Name</th><th>Dist</th><th>Time</th><th>Pace/Speed</th><th>Avg HR</th><th>Power</th><th>Load</th><th>Effect</th></tr>
-    ${acts.slice(0, 25).map((a) => `<tr>
-      <td>${shortDate(a.date)}</td><td><span class="sport ${esc(a.sport)}">${esc(a.sport)}</span></td><td>${esc(a.name)}</td>
-      <td>${a.distance_km != null ? a.distance_km.toFixed(1) + " km" : "–"}</td><td>${fmtMin(a.duration_min)}</td>
-      <td>${paceStr(a)}</td><td>${a.avg_hr ?? "–"}</td><td>${a.norm_power ?? a.avg_power ?? "–"}</td>
-      <td>${a.training_load != null ? Math.round(a.training_load) : "–"}</td><td>${esc((a.te_label || "").replace(/_/g, " ").toLowerCase())}</td>
-    </tr>`).join("")}`;
-}
-
-function renderHistory(history) {
-  const dates = Object.keys(history).sort().reverse();
-  const sel = $("#history-select");
-  sel.innerHTML = dates.map((d) => `<option value="${d}">${shortDate(d)}</option>`).join("");
-  const show = () => {
-    const c = history[sel.value] || {};
-    $("#history").innerHTML = `<p class="headline">${esc(c.headline)}</p><p class="muted">${esc(c.readiness?.summary)}</p>${workoutHtml(c.today, true)}`;
-  };
-  sel.onchange = show;
-  if (dates.length) show();
-}
-
-// ------------------------------------------------------------------ charts
-function chart(id, config) {
-  charts[id]?.destroy();
-  Chart.defaults.color = "#8b98a5";
-  Chart.defaults.borderColor = "#263240";
-  charts[id] = new Chart(document.getElementById(id), config);
-}
-
+// ------------------------------------------------------------------ KPIs
 function lastDays(daily, n, endIso) {
   const out = [];
   const end = endIso ? new Date(endIso + "T12:00:00") : new Date();
@@ -209,58 +147,187 @@ function lastDays(daily, n, endIso) {
   return out;
 }
 
+const latest = (rows, key) => { for (let i = rows.length - 1; i >= 0; i--) if (rows[i][key] != null) return rows[i][key]; return null; };
+
+function delta(cur, base, higherIsBetter, digits = 1) {
+  if (cur == null || base == null) return ["", ""];
+  const d = cur - base;
+  const cls = Math.abs(d) < 0.05 * Math.abs(base || 1) * 0.2 ? "" : (d >= 0) === higherIsBetter ? "good" : "bad";
+  return [`${d >= 0 ? "▲" : "▼"}${Math.abs(d).toFixed(digits)} vs 28d`, cls];
+}
+
+function kpi({ label, value, unit = "", sub = "", cls = "", subCls = "", values = [], color }) {
+  return `<div class="kpi" title="${esc(label)}">
+    <div class="l">${label}</div>
+    <div class="v ${cls}">${value ?? "–"}${unit ? `<small>${unit}</small>` : ""}</div>
+    <div class="s ${subCls}">${sub || "&nbsp;"}</div>
+    ${spark(values, color)}
+  </div>`;
+}
+
+function renderKpis(s, daily, data) {
+  const d28 = lastDays(daily, 28, s.today);
+  const m = s.recovery?.metrics || {};
+  const series = (s.fitness?.series || []).slice(-42);
+  const f = s.fitness?.current || {};
+  const weeks = s.weekly_volume || [];
+  const thisW = weeks.at(-1) || {}, lastW = weeks.at(-2) || {};
+  const acwr = f.ctl ? f.atl / f.ctl : null;
+  const col = (k) => d28.map((x) => x[k] ?? null);
+
+  const [hrvSub, hrvCls] = delta(m.hrv?.d7, m.hrv?.d28, true);
+  const [rhrSub, rhrCls] = delta(m.rhr?.d7, m.rhr?.d28, false);
+  const [slSub, slCls] = delta(m.sleep_h?.d7, m.sleep_h?.d28, true);
+  const [stSub, stCls] = delta(m.stress_avg?.d7, m.stress_avg?.d28, false, 0);
+  const [bbSub, bbCls] = delta(m.bb_high?.d7, m.bb_high?.d28, true, 0);
+  const readiness = latest(d28, "readiness");
+  const hrvStatus = latest(d28, "hrv_status");
+  const weight = latest(lastDays(daily, 60, s.today), "weight_kg");
+
+  const tiles = [
+    { label: "Readiness", value: readiness, sub: humanize(latest(d28, "readiness_feedback")) || "Garmin", values: col("readiness"), color: COLORS.green,
+      cls: readiness == null ? "" : readiness >= 60 ? "good" : readiness >= 35 ? "warn-c" : "bad" },
+    { label: "HRV 7d", value: num(m.hrv?.d7), unit: "ms", sub: `${hrvSub} ${hrvStatus ? "· " + humanize(hrvStatus) : ""}`, subCls: hrvCls, values: col("hrv"), color: COLORS.swim },
+    { label: "Resting HR 7d", value: num(m.rhr?.d7), unit: "bpm", sub: rhrSub, subCls: rhrCls, values: col("rhr"), color: COLORS.red },
+    { label: "Sleep 7d", value: num(m.sleep_h?.d7, 1), unit: "h", sub: `${slSub} · score ${num(m.sleep_score?.d7)}`, subCls: slCls, values: col("sleep_h"), color: "#8f7bff" },
+    { label: "Body battery max", value: num(m.bb_high?.d7), sub: bbSub, subCls: bbCls, values: col("bb_high"), color: COLORS.green },
+    { label: "Stress avg", value: num(m.stress_avg?.d7), sub: stSub, subCls: stCls, values: col("stress_avg"), color: COLORS.amber },
+    { label: "Fitness CTL", value: num(f.ctl), sub: `fatigue ATL ${num(f.atl)}`, values: series.map((x) => x.ctl), color: COLORS.bike },
+    { label: "Form TSB", value: num(f.tsb), sub: f.tsb < -25 ? "overreaching" : f.tsb < -10 ? "productive" : f.tsb > 5 ? "fresh" : "neutral",
+      cls: f.tsb < -25 ? "bad" : f.tsb > 5 ? "good" : "", values: series.map((x) => x.tsb), color: COLORS.green },
+    { label: "Load ratio", value: acwr == null ? "–" : acwr.toFixed(2), sub: "ATL / CTL · sweet spot 0.8–1.3",
+      cls: acwr == null ? "" : acwr > 1.5 ? "bad" : acwr > 1.3 ? "warn-c" : acwr >= 0.8 ? "good" : "", values: series.map((x) => (x.ctl ? x.atl / x.ctl : null)), color: COLORS.amber },
+    { label: "This week", value: num(thisW.total_hours, 1), unit: "h", sub: `last week ${num(lastW.total_hours, 1)} h`, values: weeks.map((w) => w.total_hours), color: COLORS.bike },
+    { label: "Run this week", value: num(thisW.run?.km, 0), unit: "km", sub: `last ${num(lastW.run?.km, 0)} · bike ${num(thisW.bike?.km, 0)} · swim ${num(thisW.swim?.km, 1)}`, values: weeks.map((w) => w.run?.km), color: COLORS.run },
+    { label: "VO₂max", value: s.latest_vo2max?.run ?? "–", sub: `bike ${s.latest_vo2max?.bike ?? "–"}${weight ? ` · ${weight} kg` : ""}`, values: lastDays(daily, 90, s.today).map((x) => x.vo2max_run ?? null), color: COLORS.run },
+  ];
+  $("#kpis").innerHTML = tiles.map(kpi).join("");
+}
+
+// ------------------------------------------------------------------ side panels
+function renderOutlook(items, events, preds) {
+  const marathon = events.find((e) => e.distance === "marathon" && e.days_out >= 0);
+  const goal = parseHms(marathon?.goal_time);
+  const gap = goal && preds.marathon_s ? preds.marathon_s - goal : null;
+  const predHtml = preds.marathon_s ? `
+    <div class="pred">
+      <div><b>${fmtSec(preds["5k_s"])}</b><span>5k</span></div>
+      <div><b>${fmtSec(preds["10k_s"])}</b><span>10k</span></div>
+      <div><b>${fmtSec(preds.half_s)}</b><span>Half</span></div>
+      <div><b class="${gap == null ? "" : gap <= 0 ? "good" : "bad"}">${fmtSec(preds.marathon_s)}</b><span>Marathon${gap != null ? ` ${gap <= 0 ? "−" : "+"}${fmtSec(Math.abs(gap))}` : ""}</span></div>
+    </div>` : "";
+  $("#outlook").innerHTML = (items.map((o) => `
+    <div class="ol">
+      <div class="ol-head"><span>${esc(o.event)}</span><span class="tag ${o.on_track === "behind" ? "bad" : o.on_track === "too early to tell" ? "" : "good"}">${esc(o.on_track)}</span></div>
+      <div class="small">${esc(o.assessment)}</div>
+      <div class="small"><span class="muted">Focus ·</span> ${esc(o.key_focus)}</div>
+    </div>`).join("") || "<div class='small'>AI race assessment appears once the coach is enabled.</div>") + predHtml;
+}
+
+function renderTips(tips) {
+  $("#tips").innerHTML = tips.map((t) => `<li><span class="c">${esc(t.category)}</span><span>${esc(t.tip)}</span></li>`).join("") || "<li class='muted'>–</li>";
+}
+
+function renderActivities(acts) {
+  const recent = acts.slice(0, 60);
+  $("#act-count").textContent = `last ${recent.length} of ${acts.length}`;
+  const pace = (a) => a.pace == null ? "–" : a.sport === "bike" ? `${a.pace} km/h` : a.sport === "swim" ? `${fmtPace(a.pace)}/100m` : `${fmtPace(a.pace)}/km`;
+  $("#activities").innerHTML = `
+    <thead><tr><th>Date</th><th>Activity</th><th class="num">Dist</th><th class="num">Time</th><th class="num">Pace</th><th class="num">HR</th><th class="num">W</th><th class="num">Load</th><th class="num">TE</th><th>Effect</th></tr></thead>
+    <tbody>${recent.map((a) => `<tr>
+      <td class="muted">${dayLabel(a.date)} ${dateLabel(a.date).replace(/^\d+\.?\s*/, "")}</td>
+      <td><span class="dot" style="background:${COLORS[a.sport] || COLORS.other}"></span>${esc(a.name)}</td>
+      <td class="num">${a.distance_km != null ? a.distance_km.toFixed(a.sport === "swim" ? 2 : 1) : "–"}</td>
+      <td class="num">${fmtMin(a.duration_min)}</td>
+      <td class="num">${pace(a)}</td>
+      <td class="num">${a.avg_hr ?? "–"}</td>
+      <td class="num">${a.norm_power ?? a.avg_power ?? "–"}</td>
+      <td class="num">${a.training_load != null ? Math.round(a.training_load) : "–"}</td>
+      <td class="num">${a.aerobic_te != null ? `<span class="te">${a.aerobic_te}</span>` : "–"}</td>
+      <td class="muted">${esc(humanize(a.te_label))}</td>
+    </tr>`).join("")}</tbody>`;
+}
+
+function renderHistory(history) {
+  const dates = Object.keys(history).sort().reverse();
+  const sel = $("#history-select");
+  sel.innerHTML = dates.map((d) => `<option value="${d}">${dateLabel(d)}</option>`).join("");
+  const show = () => {
+    const c = history[sel.value] || {};
+    $("#history").innerHTML = `<div class="headline">${esc(c.headline)}</div>${c.today ? `${workoutMeta(c.today)}<div><b>${esc(c.today.title)}</b></div>` : ""}`;
+  };
+  sel.onchange = show;
+  if (dates.length) show();
+}
+
+// ------------------------------------------------------------------ charts
+function chart(id, config) {
+  charts[id]?.destroy();
+  Object.assign(Chart.defaults, { color: "#7d8a98", borderColor: "#1c2530", maintainAspectRatio: false });
+  Chart.defaults.font.size = 10;
+  Chart.defaults.plugins.legend.labels.boxWidth = 8;
+  Chart.defaults.plugins.legend.labels.boxHeight = 8;
+  Chart.defaults.plugins.legend.position = "bottom";
+  Chart.defaults.elements.point.radius = 0;
+  Chart.defaults.elements.line.borderWidth = 1.6;
+  Chart.defaults.interaction = { mode: "index", intersect: false };
+  config.options = { ...(config.options || {}), maintainAspectRatio: false };
+  charts[id] = new Chart(document.getElementById(id), config);
+}
+
+const ticks = { maxRotation: 0, autoSkipPadding: 12 };
+
 function renderCharts(s, daily) {
   const series = (s.fitness?.series || []).slice(-120);
   chart("chart-fitness", {
     data: {
-      labels: series.map((x) => x.date.slice(5)),
+      labels: series.map((x) => dateLabel(x.date)),
       datasets: [
-        { type: "bar", label: "Daily load", data: series.map((x) => x.load), backgroundColor: "rgba(139,152,165,.35)", yAxisID: "y1" },
-        { type: "line", label: "Fitness (CTL)", data: series.map((x) => x.ctl), borderColor: "#3fb6ff", pointRadius: 0, tension: .3, yAxisID: "y" },
-        { type: "line", label: "Fatigue (ATL)", data: series.map((x) => x.atl), borderColor: "#ff7a45", pointRadius: 0, tension: .3, yAxisID: "y" },
-        { type: "line", label: "Form (TSB)", data: series.map((x) => x.tsb), borderColor: "#3fd37d", pointRadius: 0, tension: .3, borderDash: [4, 3], yAxisID: "y" },
+        { type: "bar", label: "Load", data: series.map((x) => x.load), backgroundColor: "rgba(125,138,152,.28)", yAxisID: "y1", order: 3 },
+        { type: "line", label: "CTL", data: series.map((x) => x.ctl), borderColor: COLORS.bike, yAxisID: "y", tension: .3 },
+        { type: "line", label: "ATL", data: series.map((x) => x.atl), borderColor: COLORS.run, yAxisID: "y", tension: .3 },
+        { type: "line", label: "TSB", data: series.map((x) => x.tsb), borderColor: COLORS.green, yAxisID: "y", tension: .3, borderDash: [3, 3] },
       ],
     },
-    options: { interaction: { mode: "index", intersect: false }, scales: { y: { position: "left" }, y1: { position: "right", grid: { display: false }, title: { display: true, text: "daily load" } } } },
+    options: { scales: { x: { ticks }, y: { position: "left" }, y1: { position: "right", grid: { display: false } } } },
   });
 
   const weeks = s.weekly_volume || [];
   chart("chart-volume", {
     type: "bar",
     data: {
-      labels: weeks.map((w) => w.week.slice(5)),
-      datasets: ["run", "bike", "swim", "strength", "other"].map((sp) => ({
-        label: sp, data: weeks.map((w) => w[sp]?.hours ?? 0), backgroundColor: SPORT_COLORS[sp],
-      })),
+      labels: weeks.map((w) => dateLabel(w.week)),
+      datasets: ["run", "bike", "swim", "strength", "other"].map((sp) => ({ label: sp, data: weeks.map((w) => w[sp]?.hours ?? 0), backgroundColor: COLORS[sp], borderRadius: 2 })),
     },
-    options: { scales: { x: { stacked: true }, y: { stacked: true } }, interaction: { mode: "index", intersect: false } },
+    options: { scales: { x: { stacked: true, ticks }, y: { stacked: true } } },
   });
 
   const d60 = lastDays(daily, 60, s.today);
   chart("chart-hrv", {
     type: "line",
     data: {
-      labels: d60.map((x) => x.date.slice(5)),
+      labels: d60.map((x) => dateLabel(x.date)),
       datasets: [
-        { label: "HRV (ms)", data: d60.map((x) => x.hrv ?? null), borderColor: "#36d6c3", spanGaps: true, pointRadius: 2, tension: .3, yAxisID: "y" },
-        { label: "Resting HR (bpm)", data: d60.map((x) => x.rhr ?? null), borderColor: "#ff5d5d", spanGaps: true, pointRadius: 2, tension: .3, yAxisID: "y1" },
+        { label: "HRV ms", data: d60.map((x) => x.hrv ?? null), borderColor: COLORS.swim, spanGaps: true, tension: .3, yAxisID: "y" },
+        { label: "HRV 7d", data: d60.map((x) => x.hrv_weekly ?? null), borderColor: COLORS.swim, borderDash: [3, 3], spanGaps: true, tension: .3, yAxisID: "y" },
+        { label: "RHR bpm", data: d60.map((x) => x.rhr ?? null), borderColor: COLORS.red, spanGaps: true, tension: .3, yAxisID: "y1" },
       ],
     },
-    options: { interaction: { mode: "index", intersect: false }, scales: { y: { position: "left", title: { display: true, text: "ms" } }, y1: { position: "right", grid: { display: false }, title: { display: true, text: "bpm" } } } },
+    options: { scales: { x: { ticks }, y: { position: "left" }, y1: { position: "right", grid: { display: false } } } },
   });
 
   const d30 = lastDays(daily, 30, s.today);
   const light = (x) => x.sleep_light_h ?? (x.sleep_h != null ? Math.max(0, x.sleep_h - (x.sleep_deep_h || 0) - (x.sleep_rem_h || 0)) : null);
   chart("chart-sleep", {
     data: {
-      labels: d30.map((x) => x.date.slice(5)),
+      labels: d30.map((x) => dateLabel(x.date)),
       datasets: [
-        { type: "bar", label: "Deep", data: d30.map((x) => x.sleep_deep_h ?? null), backgroundColor: "#2a5cff", stack: "s", yAxisID: "y" },
-        { type: "bar", label: "REM", data: d30.map((x) => x.sleep_rem_h ?? null), backgroundColor: "#b78bff", stack: "s", yAxisID: "y" },
-        { type: "bar", label: "Light", data: d30.map(light), backgroundColor: "#3fb6ff88", stack: "s", yAxisID: "y" },
-        { type: "line", label: "Sleep score", data: d30.map((x) => x.sleep_score ?? null), borderColor: "#f5b942", yAxisID: "y1", spanGaps: true, pointRadius: 2 },
+        { type: "bar", label: "Deep", data: d30.map((x) => x.sleep_deep_h ?? null), backgroundColor: "#3557ff", stack: "s", yAxisID: "y" },
+        { type: "bar", label: "REM", data: d30.map((x) => x.sleep_rem_h ?? null), backgroundColor: "#8f7bff", stack: "s", yAxisID: "y" },
+        { type: "bar", label: "Light", data: d30.map(light), backgroundColor: "rgba(76,194,255,.45)", stack: "s", yAxisID: "y" },
+        { type: "line", label: "Score", data: d30.map((x) => x.sleep_score ?? null), borderColor: COLORS.amber, yAxisID: "y1", spanGaps: true },
       ],
     },
-    options: { interaction: { mode: "index", intersect: false }, scales: { x: { stacked: true }, y: { stacked: true, title: { display: true, text: "hours" } }, y1: { position: "right", min: 0, max: 100, grid: { display: false } } } },
+    options: { scales: { x: { stacked: true, ticks }, y: { stacked: true }, y1: { position: "right", min: 0, max: 100, grid: { display: false } } } },
   });
 }
