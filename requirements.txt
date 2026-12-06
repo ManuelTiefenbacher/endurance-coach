@@ -1,5 +1,6 @@
 garminconnect==0.3.22
 anthropic>=2.17,<3
+google-genai>=3.7,<4
 cryptography>=43
 PyYAML>=6.0
 tzdata

@@ -47,8 +47,10 @@ jobs:
           GARMIN_TOKEN_KEY: ${{ secrets.GARMIN_TOKEN_KEY }}
           GARMIN_EMAIL: ${{ secrets.GARMIN_EMAIL }}
           GARMIN_PASSWORD: ${{ secrets.GARMIN_PASSWORD }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
+          COACH_PROVIDER: ${{ vars.COACH_PROVIDER }}
+          COACH_MODEL: ${{ vars.COACH_MODEL }}
           NOTE: ${{ inputs.note }}
           DAYS: ${{ inputs.days }}
           NO_AI: ${{ inputs.no_ai }}

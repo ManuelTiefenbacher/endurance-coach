@@ -1,7 +1,8 @@
 # 🏃‍♂️🚴‍♂️🏊‍♂️ Endurance Coach
 
 Personal health & performance tracker for endurance events. Every morning a GitHub Action pulls your
-Garmin Connect data, computes training-load and recovery metrics, asks Claude for coaching, and publishes
+Garmin Connect data, computes training-load and recovery metrics, asks an AI coach (Google Gemini free tier
+or Anthropic Claude) for coaching, and publishes
 an **encrypted** web dashboard on GitHub Pages.
 
 **Goals configured:** Vienna City Marathon (sub 3:10) → Moet Triathlon 70.3 (sub 5:00), see `config/athlete.yaml`.
@@ -14,7 +15,7 @@ GitHub Actions (daily 06:30 CET, or manual "Run workflow" with a note)
   │                     VO2max, activities, weight, race predictions  (garminconnect library)
   ├─ coach/metrics.py   CTL/ATL/TSB (fitness/fatigue/form), weekly volume per sport,
   │                     HRV/RHR/sleep trends + red flags, race countdown & training phase
-  ├─ coach/ai.py        Claude → readiness, today's workout, 7-day plan, health tips,
+  ├─ coach/ai.py        Gemini / Claude → readiness, today's workout, 7-day plan, health tips,
   │                     warnings, race outlook (structured JSON; rule-based fallback)
   └─ data/store.enc     AES-256-GCM encrypted, committed back to the repo
 GitHub Pages: web/ dashboard → decrypts store.enc in your browser with your password
@@ -36,7 +37,7 @@ that never reaches the browser.
    python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt
    .\.venv\Scripts\python scripts\garmin_login.py      # sets GARMIN_TOKENS + GARMIN_TOKEN_KEY
    gh secret set DASHBOARD_PASSWORD                     # prompts with hidden input
-   gh secret set ANTHROPIC_API_KEY
+   gh secret set GEMINI_API_KEY                         # or ANTHROPIC_API_KEY, see below
    ```
    Without `gh`, use `garmin_login.py --print` and add the secrets in the web UI.
 3. **Repository secrets** (Settings → Secrets and variables → Actions):
@@ -46,10 +47,13 @@ that never reaches the browser.
    | `DASHBOARD_PASSWORD` | A strong passphrase (it protects your health data, use 5+ random words) |
    | `GARMIN_TOKENS` | Set by `garmin_login.py` |
    | `GARMIN_TOKEN_KEY` | Set by `garmin_login.py` |
-   | `ANTHROPIC_API_KEY` | From console.anthropic.com |
+   | `GEMINI_API_KEY` | Free key from aistudio.google.com → *Get API key*. Free tier: Google may use the inputs (your health data) to improve its products |
+   | `ANTHROPIC_API_KEY` | *Alternative*, paid (prepaid credit, ~$1–3/month), from console.anthropic.com; data not used for training |
    | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | *Optional* fallback, only works without MFA |
 
-   Optional repository **variable** `ANTHROPIC_MODEL` (default `claude-sonnet-5-5`, about $1–3/month).
+   With both keys set, Gemini is used. Optional repository **variables**: `COACH_PROVIDER`
+   (`gemini` / `anthropic` / `auto`) and `COACH_MODEL` (defaults in `config/athlete.yaml`:
+   `gemini-4-hydrogen`, `claude-sonnet-5-5`).
 4. **Enable Pages**: Settings → Pages → Source: **GitHub Actions**.
 5. **First run**: Actions → *Daily sync & coach* → *Run workflow*. It backfills 120 days the first time.
 6. Open `https://<you>.github.io/endurance-coach/` and unlock with your password.

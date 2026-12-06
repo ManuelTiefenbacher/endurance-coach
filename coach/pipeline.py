@@ -8,8 +8,11 @@ Environment:
     GARMIN_TOKEN_KEY     random secret encrypting the rotating Garmin tokens in data/garmin_tokens.enc
     GARMIN_TOKENS        initial token JSON from scripts/garmin_login.py (bootstrap)
     GARMIN_EMAIL / GARMIN_PASSWORD   optional fallback (fails if your account uses MFA)
-    ANTHROPIC_API_KEY    enables AI coaching (otherwise rule-based fallback)
-    ANTHROPIC_MODEL      optional model override
+    GEMINI_API_KEY       enables AI coaching via Google Gemini (free tier)
+    ANTHROPIC_API_KEY    enables AI coaching via Anthropic Claude (paid)
+                         without either key: rule-based fallback
+    COACH_PROVIDER       optional: gemini | anthropic | auto (default: first key found, Gemini first)
+    COACH_MODEL          optional model override
 """
 
 from __future__ import annotations
@@ -88,10 +91,11 @@ def sync_garmin(store: dict[str, Any], days: int | None, today: date) -> None:
 def run_coach(store: dict[str, Any], summary: dict[str, Any], config: dict[str, Any], today: date, use_ai: bool) -> dict[str, Any]:
     if not use_ai:
         return ai.fallback_coach(summary, today, "disabled")
-    if not os.getenv("ANTHROPIC_API_KEY"):
-        return ai.fallback_coach(summary, today, "no ANTHROPIC_API_KEY")
+    provider = ai.select_provider(config)
+    if not provider:
+        return ai.fallback_coach(summary, today, "no GEMINI_API_KEY / ANTHROPIC_API_KEY")
     try:
-        return ai.ai_coach(ai.build_context(store, summary, config, today), config)
+        return ai.ai_coach(ai.build_context(store, summary, config, today), config, provider)
     except Exception as exc:  # noqa: BLE001
         log.exception("AI coach failed")
         return ai.fallback_coach(summary, today, type(exc).__name__)
@@ -110,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--days", type=int, help="days to (re)sync; default 3, or 120 on first run")
     parser.add_argument("--note", default="", help="how you feel today - passed to the AI coach")
-    parser.add_argument("--no-ai", action="store_true", help="skip Claude, use rule-based advice")
+    parser.add_argument("--no-ai", action="store_true", help="skip the AI, use rule-based advice")
     parser.add_argument("--no-sync", action="store_true", help="skip Garmin sync, recompute from stored data")
     parser.add_argument("--demo", action="store_true", help="use synthetic data instead of Garmin")
     parser.add_argument("--today", help="override today's date (YYYY-MM-DD)")

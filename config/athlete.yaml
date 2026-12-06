@@ -42,5 +42,8 @@ events:
 
 coach:
   language: English
-  model: claude-sonnet-5-5   # overridable via ANTHROPIC_MODEL env var
+  provider: auto             # gemini | anthropic | auto (first API key found, Gemini first); env COACH_PROVIDER
+  models:                    # overridable via COACH_MODEL env var
+    gemini: gemini-4-hydrogen    # free tier (Google may use inputs to improve its products)
+    anthropic: claude-sonnet-5-5 # paid, private
   plan_days: 7

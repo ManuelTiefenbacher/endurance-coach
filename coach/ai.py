@@ -1,4 +1,4 @@
-"""AI coaching via Claude (structured JSON output), with a rule-based fallback."""
+"""AI coaching via Google Gemini or Anthropic Claude (structured JSON output), with a rule-based fallback."""
 
 from __future__ import annotations
 
@@ -148,11 +148,56 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
     }
 
 
-def ai_coach(context: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+DEFAULT_MODELS = {"gemini": "gemini-4-hydrogen", "anthropic": "claude-sonnet-5-5"}
+API_KEY_ENV = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+
+
+def select_provider(config: dict[str, Any]) -> str | None:
+    """COACH_PROVIDER / coach.provider, or 'auto': first provider whose API key is set."""
+    wanted = (os.getenv("COACH_PROVIDER") or config.get("coach", {}).get("provider") or "auto").lower()
+    if wanted != "auto":
+        return wanted if wanted in API_KEY_ENV and os.getenv(API_KEY_ENV[wanted]) else None
+    return next((p for p, env in API_KEY_ENV.items() if os.getenv(env)), None)
+
+
+def _strip_key(schema: Any, key: str) -> Any:
+    if isinstance(schema, dict):
+        return {k: _strip_key(v, key) for k, v in schema.items() if k != key}
+    if isinstance(schema, list):
+        return [_strip_key(v, key) for v in schema]
+    return schema
+
+
+def _ask_anthropic(model: str, user_msg: str) -> str:
     import anthropic
 
+    response = anthropic.Anthropic().messages.create(
+        model=model,
+        max_tokens=16000,
+        system=SYSTEM_PROMPT,
+        messages=[{"role": "user", "content": user_msg}],
+        output_config={"format": {"type": "json_schema", "schema": COACH_SCHEMA}},
+    )
+    return "".join(block.text for block in response.content if getattr(block, "type", "") == "text")
+
+
+def _ask_gemini(model: str, user_msg: str) -> str:
+    from google import genai
+
+    interaction = genai.Client(api_key=os.environ["GEMINI_API_KEY"]).interactions.create(
+        model=model,
+        system_instruction=SYSTEM_PROMPT,
+        input=user_msg,
+        response_format={"type": "text", "mime_type": "application/json",
+                          "schema": _strip_key(COACH_SCHEMA, "additionalProperties")},
+        store=False,
+    )
+    return interaction.output_text
+
+
+def ai_coach(context: dict[str, Any], config: dict[str, Any], provider: str) -> dict[str, Any]:
     coach_cfg = config.get("coach", {})
-    model = os.getenv("ANTHROPIC_MODEL") or coach_cfg.get("model") or "claude-sonnet-5-5"
+    model = os.getenv("COACH_MODEL") or (coach_cfg.get("models") or {}).get(provider) or DEFAULT_MODELS[provider]
     plan_days = int(coach_cfg.get("plan_days", 7))
     language = coach_cfg.get("language", "English")
     user_msg = (
@@ -162,15 +207,7 @@ def ai_coach(context: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         f"says otherwise. Include health tips (sleep, nutrition, recovery, stress) tailored to the data, warnings "
         f"if any, and an outlook for each upcoming event. Language: {language}."
     )
-    client = anthropic.Anthropic()
-    response = client.messages.create(
-        model=model,
-        max_tokens=16000,
-        system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": user_msg}],
-        output_config={"format": {"type": "json_schema", "schema": COACH_SCHEMA}},
-    )
-    text = "".join(block.text for block in response.content if getattr(block, "type", "") == "text")
+    text = (_ask_gemini if provider == "gemini" else _ask_anthropic)(model, user_msg)
     result = json.loads(text)
     result["source"] = model
     return result

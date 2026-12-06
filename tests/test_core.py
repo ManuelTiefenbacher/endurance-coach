@@ -118,11 +118,51 @@ def test_ai_coach_parses_structured_response(monkeypatch):
 
     fake = types.SimpleNamespace(Anthropic=lambda: types.SimpleNamespace(messages=FakeMessages()))
     monkeypatch.setitem(sys.modules, "anthropic", fake)
-    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+    monkeypatch.delenv("COACH_MODEL", raising=False)
 
-    result = ai.ai_coach(context, {"coach": {"model": "claude-test"}})
+    result = ai.ai_coach(context, {"coach": {"models": {"anthropic": "claude-test"}}}, "anthropic")
     assert result["headline"] == "Good to go" and result["source"] == "claude-test"
     assert captured["output_config"]["format"]["schema"] is ai.COACH_SCHEMA
+
+
+def test_ai_coach_gemini(monkeypatch):
+    import json
+    import sys
+    import types
+
+    from coach import ai
+
+    captured = {}
+
+    class FakeInteractions:
+        def create(self, **kwargs):
+            captured.update(kwargs)
+            return types.SimpleNamespace(output_text=json.dumps({"headline": "Hi"}))
+
+    genai = types.SimpleNamespace(Client=lambda api_key: types.SimpleNamespace(interactions=FakeInteractions()))
+    monkeypatch.setitem(sys.modules, "google", types.SimpleNamespace(genai=genai))
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.delenv("COACH_MODEL", raising=False)
+
+    result = ai.ai_coach({"today": "2026-12-06", "weekday": "Sunday"}, {}, "gemini")
+    assert result == {"headline": "Hi", "source": "gemini-4-hydrogen"}
+    assert captured["store"] is False and captured["system_instruction"] == ai.SYSTEM_PROMPT
+    assert "additionalProperties" not in json.dumps(captured["response_format"]["schema"])
+
+
+def test_select_provider(monkeypatch):
+    from coach import ai
+
+    for env in ("COACH_PROVIDER", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(env, raising=False)
+    assert ai.select_provider({}) is None
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
+    assert ai.select_provider({}) == "anthropic"
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    assert ai.select_provider({}) == "gemini"
+    assert ai.select_provider({"coach": {"provider": "anthropic"}}) == "anthropic"
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    assert ai.select_provider({"coach": {"provider": "anthropic"}}) is None
 
 
 def test_extract_activity_run_pace():
