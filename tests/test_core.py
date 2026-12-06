@@ -215,7 +215,7 @@ def test_ai_coach_gemini(monkeypatch):
     monkeypatch.delenv("COACH_MODEL", raising=False)
 
     result = ai.ai_coach({"today": "2026-12-06", "weekday": "Sunday"}, {}, "gemini")
-    assert result == {"headline": "Hi", "source": "gemini-4-hydrogen"}
+    assert result == {"headline": "Hi", "source": "gemini-3.8-flash"}
     assert captured["store"] is False and captured["system_instruction"] == ai.SYSTEM_PROMPT
     assert "additionalProperties" not in json.dumps(captured["response_format"]["schema"])
 
