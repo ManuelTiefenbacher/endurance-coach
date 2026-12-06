@@ -18,6 +18,56 @@ const dateLabel = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefi
 const statusColor = { green: COLORS.green, amber: COLORS.amber, red: COLORS.red };
 const humanize = (s) => String(s ?? "").replace(/_\d+$/, "").replace(/_/g, " ").toLowerCase();
 
+// ------------------------------------------------------------------ glossary (ⓘ icons)
+const GLOSSARY = {
+  readiness: ["Training Readiness (Garmin, 0-100): combines sleep, recovery time, HRV status, acute load and stress history into one score for how ready you are for a hard session.",
+    "https://www.garmin.com/en-US/garmin-technology/running-science/physiological-measurements/training-readiness/"],
+  coach: ["Coach readiness (0-100): the AI's overall verdict from HRV, resting HR, sleep, load and form. Green = train as planned, amber = reduce intensity, red = recover.",
+    "https://www.garmin.com/en-US/garmin-technology/running-science/physiological-measurements/training-readiness/"],
+  hrv: ["Heart rate variability: variation in time between heartbeats (overnight rMSSD, ms). Higher than your own baseline = well recovered; a sustained drop signals fatigue, illness or stress. Compare only with yourself.",
+    "https://www.garmin.com/en-US/garmin-technology/health-science/hrv-status/"],
+  hrvScience: ["Heart rate variability: in-depth physiology, measurement methods and research.", "https://en.wikipedia.org/wiki/Heart_rate_variability"],
+  rhr: ["Resting heart rate (bpm): lowest sustained HR during sleep/rest. Falls as aerobic fitness rises; +5 bpm above your baseline often means fatigue, illness, heat, alcohol or poor sleep.",
+    "https://my.clevelandclinic.org/health/diagnostics/heart-rate"],
+  sleep: ["Sleep duration and Garmin sleep score (0-100, based on duration, stages, stress and restlessness). Endurance athletes typically need 7.5-9 h.",
+    "https://www.garmin.com/en-US/garmin-technology/health-science/sleep-tracking/"],
+  sleepStages: ["Sleep stages: deep sleep drives physical recovery and growth hormone release, REM supports memory and mood, light sleep is the transition.",
+    "https://www.sleepfoundation.org/stages-of-sleep"],
+  bodyBattery: ["Body Battery (Garmin, 0-100): energy reserve estimated from HRV, stress, sleep and activity. The morning peak shows how well you recharged overnight.",
+    "https://www.garmin.com/en-US/garmin-technology/health-science/body-battery/"],
+  stress: ["Stress level (Garmin, 0-100): derived from HRV while you are not exercising. 0-25 rest, 26-50 low, 51-75 medium, 76-100 high.",
+    "https://www.garmin.com/en-US/garmin-technology/health-science/stress-tracking/"],
+  ctl: ["CTL - Chronic Training Load (\"Fitness\"): 42-day exponentially weighted average of daily training load. Rises slowly as you build fitness.",
+    "https://help.trainingpeaks.com/hc/en-us/articles/204071884-Fitness-CTL"],
+  atl: ["ATL - Acute Training Load (\"Fatigue\"): 7-day exponentially weighted average of daily training load. Reacts quickly to recent hard days.",
+    "https://help.trainingpeaks.com/hc/en-us/articles/204071874-Fatigue-ATL"],
+  tsb: ["TSB - Training Stress Balance (\"Form\") = yesterday's CTL - ATL. Negative = carrying fatigue (-10 to -25 productive, below -25 overreaching), positive = fresh. Aim for about +5 to +15 on race day.",
+    "https://help.trainingpeaks.com/hc/en-us/articles/204071764-Form-TSB"],
+  pmc: ["Performance Management Chart: fitness (CTL), fatigue (ATL) and form (TSB) built from daily training load (TSS-like). The standard model for planning build and taper.",
+    "https://www.trainingpeaks.com/learn/articles/what-is-the-performance-management-chart/"],
+  acwr: ["Acute:chronic workload ratio = ATL / CTL. 0.8-1.3 is the 'sweet spot'; above 1.5 load is rising faster than your body has adapted, raising injury risk (Gabbett 2016).",
+    "https://doi.org/10.1136/bjsports-2015-095788"],
+  load: ["Training load per session: Garmin's EPOC-based load (falls back to Banister TRIMP from heart rate). Plays the same role as TrainingPeaks' TSS (Training Stress Score, 100 = one hour at threshold) in the fitness/fatigue model.",
+    "https://www.garmin.com/en-US/garmin-technology/running-science/physiological-measurements/training-load/"],
+  tss: ["Training Stress Score (TSS): load of a session relative to one hour at threshold (= 100). Daily load feeds CTL, ATL and TSB.",
+    "https://help.trainingpeaks.com/hc/en-us/articles/204071944-Training-Stress-Scores-TSS-Explained"],
+  te: ["Aerobic Training Effect (0-5): impact of a session on aerobic fitness. 1 minor, 2 maintaining, 3 improving, 4 highly improving, 5 overreaching. The label shows the primary benefit.",
+    "https://www.garmin.com/en-US/garmin-technology/running-science/physiological-measurements/training-effect/"],
+  np: ["Watts: Normalized Power (or average power if unavailable). NP weights hard surges more heavily, so it reflects the true physiological cost of a variable ride.",
+    "https://www.trainingpeaks.com/learn/articles/what-is-normalized-power/"],
+  vo2max: ["VO2max (ml/kg/min): maximum rate of oxygen uptake, the ceiling of aerobic performance. Garmin estimates it from pace or power versus heart rate.",
+    "https://www.garmin.com/en-US/garmin-technology/running-science/physiological-measurements/vo2-max/"],
+  racePred: ["Garmin race predictions from your VO2max and training history. Assumes proper training for the distance; marathon predictions are optimistic without enough long runs.",
+    "https://www.garmin.com/en-US/garmin-technology/running-science/physiological-measurements/race-time-prediction/"],
+  phase: ["Training phase (periodization): base (aerobic volume), build (threshold and specific work), peak/race-specific, taper (cut volume, keep intensity), recovery.",
+    "https://en.wikipedia.org/wiki/Sports_periodization"],
+};
+const info = (key) => {
+  const g = GLOSSARY[key];
+  return g ? `<a class="info" href="${g[1]}" target="_blank" rel="noopener noreferrer" title="${esc(g[0])}\n\nClick for a detailed explanation." aria-label="What is this?">i</a>` : "";
+};
+const hydrateInfo = (root = document) => root.querySelectorAll("[data-term]").forEach((el) => { el.outerHTML = info(el.dataset.term); });
+
 async function decrypt(envelope, password) {
   const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
   const key = await crypto.subtle.deriveKey(
@@ -86,6 +136,7 @@ function render(data) {
   renderTips(coach.health_tips || []);
   renderActivities(acts);
   renderHistory(data.coach_history || {});
+  hydrateInfo();
   const draw = () => renderCharts(s, daily);
   window.Chart ? draw() : window.addEventListener("load", draw);
 }
@@ -95,7 +146,7 @@ function renderRaces(events) {
     <div class="race" title="${esc(e.name)} · ${esc(e.date)} · phase: ${esc(e.phase)}">
       <span class="d">${e.days_out >= 0 ? `${e.days_out}d` : "✓"}</span>
       <span class="n">${esc(e.name)}</span>
-      <span class="x">${dateLabel(e.date)} · ${esc(e.phase)}${e.goal_time ? ` · goal ${esc(e.goal_time)}` : ""}${e.goal_pace_per_km ? ` (${esc(e.goal_pace_per_km)}/km)` : ""}</span>
+      <span class="x">${dateLabel(e.date)} · ${esc(e.phase)} ${info("phase")}${e.goal_time ? ` · goal ${esc(e.goal_time)}` : ""}${e.goal_pace_per_km ? ` (${esc(e.goal_pace_per_km)}/km)` : ""}</span>
     </div>`).join("");
 }
 
@@ -106,7 +157,7 @@ function workoutMeta(w) {
 function renderCoach(c) {
   const r = c.readiness || {};
   $("#coach-card").innerHTML = `
-    <h2>Coach</h2>
+    <h2>Coach ${info("coach")}</h2>
     <div class="coach-head">
       <div class="gauge" style="--pct:${r.score ?? 0};--col:${statusColor[r.status] || COLORS.amber}"><span>${r.score ?? "–"}</span></div>
       <div><div class="headline">${esc(c.headline)}</div><div class="small">${esc(r.summary)}</div></div>
@@ -156,9 +207,9 @@ function delta(cur, base, higherIsBetter, digits = 1) {
   return [`${d >= 0 ? "▲" : "▼"}${Math.abs(d).toFixed(digits)} vs 28d`, cls];
 }
 
-function kpi({ label, value, unit = "", sub = "", cls = "", subCls = "", values = [], color }) {
-  return `<div class="kpi" title="${esc(label)}">
-    <div class="l">${label}</div>
+function kpi({ label, term, value, unit = "", sub = "", cls = "", subCls = "", values = [], color }) {
+  return `<div class="kpi">
+    <div class="l"><span>${label}</span>${info(term)}</div>
     <div class="v ${cls}">${value ?? "–"}${unit ? `<small>${unit}</small>` : ""}</div>
     <div class="s ${subCls}">${sub || "&nbsp;"}</div>
     ${spark(values, color)}
@@ -185,21 +236,21 @@ function renderKpis(s, daily, data) {
   const weight = latest(lastDays(daily, 60, s.today), "weight_kg");
 
   const tiles = [
-    { label: "Readiness", value: readiness, sub: humanize(latest(d28, "readiness_feedback")) || "Garmin", values: col("readiness"), color: COLORS.green,
+    { label: "Readiness", term: "readiness", value: readiness, sub: humanize(latest(d28, "readiness_feedback")) || "Garmin", values: col("readiness"), color: COLORS.green,
       cls: readiness == null ? "" : readiness >= 60 ? "good" : readiness >= 35 ? "warn-c" : "bad" },
-    { label: "HRV 7d", value: num(m.hrv?.d7), unit: "ms", sub: `${hrvSub} ${hrvStatus ? "· " + humanize(hrvStatus) : ""}`, subCls: hrvCls, values: col("hrv"), color: COLORS.swim },
-    { label: "Resting HR 7d", value: num(m.rhr?.d7), unit: "bpm", sub: rhrSub, subCls: rhrCls, values: col("rhr"), color: COLORS.red },
-    { label: "Sleep 7d", value: num(m.sleep_h?.d7, 1), unit: "h", sub: `${slSub} · score ${num(m.sleep_score?.d7)}`, subCls: slCls, values: col("sleep_h"), color: "#8f7bff" },
-    { label: "Body battery max", value: num(m.bb_high?.d7), sub: bbSub, subCls: bbCls, values: col("bb_high"), color: COLORS.green },
-    { label: "Stress avg", value: num(m.stress_avg?.d7), sub: stSub, subCls: stCls, values: col("stress_avg"), color: COLORS.amber },
-    { label: "Fitness CTL", value: num(f.ctl), sub: `fatigue ATL ${num(f.atl)}`, values: series.map((x) => x.ctl), color: COLORS.bike },
-    { label: "Form TSB", value: num(f.tsb), sub: f.tsb < -25 ? "overreaching" : f.tsb < -10 ? "productive" : f.tsb > 5 ? "fresh" : "neutral",
+    { label: "HRV 7d", term: "hrv", value: num(m.hrv?.d7), unit: "ms", sub: `${hrvSub} ${hrvStatus ? "· " + humanize(hrvStatus) : ""}`, subCls: hrvCls, values: col("hrv"), color: COLORS.swim },
+    { label: "Resting HR 7d", term: "rhr", value: num(m.rhr?.d7), unit: "bpm", sub: rhrSub, subCls: rhrCls, values: col("rhr"), color: COLORS.red },
+    { label: "Sleep 7d", term: "sleep", value: num(m.sleep_h?.d7, 1), unit: "h", sub: `${slSub} · score ${num(m.sleep_score?.d7)}`, subCls: slCls, values: col("sleep_h"), color: "#8f7bff" },
+    { label: "Body battery max", term: "bodyBattery", value: num(m.bb_high?.d7), sub: bbSub, subCls: bbCls, values: col("bb_high"), color: COLORS.green },
+    { label: "Stress avg", term: "stress", value: num(m.stress_avg?.d7), sub: stSub, subCls: stCls, values: col("stress_avg"), color: COLORS.amber },
+    { label: "Fitness CTL", term: "ctl", value: num(f.ctl), sub: `fatigue ATL ${num(f.atl)} ${info("atl")}`, values: series.map((x) => x.ctl), color: COLORS.bike },
+    { label: "Form TSB", term: "tsb", value: num(f.tsb), sub: f.tsb < -25 ? "overreaching" : f.tsb < -10 ? "productive" : f.tsb > 5 ? "fresh" : "neutral",
       cls: f.tsb < -25 ? "bad" : f.tsb > 5 ? "good" : "", values: series.map((x) => x.tsb), color: COLORS.green },
-    { label: "Load ratio", value: acwr == null ? "–" : acwr.toFixed(2), sub: "ATL / CTL · sweet spot 0.8–1.3",
+    { label: "Load ratio", term: "acwr", value: acwr == null ? "–" : acwr.toFixed(2), sub: "ATL / CTL · sweet spot 0.8–1.3",
       cls: acwr == null ? "" : acwr > 1.5 ? "bad" : acwr > 1.3 ? "warn-c" : acwr >= 0.8 ? "good" : "", values: series.map((x) => (x.ctl ? x.atl / x.ctl : null)), color: COLORS.amber },
     { label: "This week", value: num(thisW.total_hours, 1), unit: "h", sub: `last week ${num(lastW.total_hours, 1)} h`, values: weeks.map((w) => w.total_hours), color: COLORS.bike },
     { label: "Run this week", value: num(thisW.run?.km, 0), unit: "km", sub: `last ${num(lastW.run?.km, 0)} · bike ${num(thisW.bike?.km, 0)} · swim ${num(thisW.swim?.km, 1)}`, values: weeks.map((w) => w.run?.km), color: COLORS.run },
-    { label: "VO₂max", value: s.latest_vo2max?.run ?? "–", sub: `bike ${s.latest_vo2max?.bike ?? "–"}${weight ? ` · ${weight} kg` : ""}`, values: lastDays(daily, 90, s.today).map((x) => x.vo2max_run ?? null), color: COLORS.run },
+    { label: "VO₂max", term: "vo2max", value: s.latest_vo2max?.run ?? "–", sub: `bike ${s.latest_vo2max?.bike ?? "–"}${weight ? ` · ${weight} kg` : ""}`, values: lastDays(daily, 90, s.today).map((x) => x.vo2max_run ?? null), color: COLORS.run },
   ];
   $("#kpis").innerHTML = tiles.map(kpi).join("");
 }
@@ -210,6 +261,7 @@ function renderOutlook(items, events, preds) {
   const goal = parseHms(marathon?.goal_time);
   const gap = goal && preds.marathon_s ? preds.marathon_s - goal : null;
   const predHtml = preds.marathon_s ? `
+    <div class="pred-h muted">Garmin race predictions ${info("racePred")}</div>
     <div class="pred">
       <div><b>${fmtSec(preds["5k_s"])}</b><span>5k</span></div>
       <div><b>${fmtSec(preds["10k_s"])}</b><span>10k</span></div>
@@ -233,7 +285,7 @@ function renderActivities(acts) {
   $("#act-count").textContent = `last ${recent.length} of ${acts.length}`;
   const pace = (a) => a.pace == null ? "–" : a.sport === "bike" ? `${a.pace} km/h` : a.sport === "swim" ? `${fmtPace(a.pace)}/100m` : `${fmtPace(a.pace)}/km`;
   $("#activities").innerHTML = `
-    <thead><tr><th>Date</th><th>Activity</th><th class="num">Dist</th><th class="num">Time</th><th class="num">Pace</th><th class="num">HR</th><th class="num">W</th><th class="num">Load</th><th class="num">TE</th><th>Effect</th></tr></thead>
+    <thead><tr><th>Date</th><th>Activity</th><th class="num">Dist</th><th class="num">Time</th><th class="num">Pace</th><th class="num">HR</th><th class="num">W ${info("np")}</th><th class="num">Load ${info("load")}</th><th class="num">TE ${info("te")}</th><th>Effect</th></tr></thead>
     <tbody>${recent.map((a) => `<tr>
       <td class="muted">${dayLabel(a.date)} ${dateLabel(a.date).replace(/^\d+\.?\s*/, "")}</td>
       <td><span class="dot" style="background:${COLORS[a.sport] || COLORS.other}"></span>${esc(a.name)}</td>

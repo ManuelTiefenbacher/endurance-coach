@@ -30,6 +30,11 @@ h2 {
   text-transform: uppercase; letter-spacing: .06em; display: flex; align-items: center; gap: 8px;
 }
 .hint { font-weight: 400; text-transform: none; letter-spacing: 0; color: #5b6774; }
+.info { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 13px; height: 13px; margin: 0 2px;
+  border: 1px solid currentColor; border-radius: 50%; color: #5b6774; font: italic 700 9px/1 Georgia, "Times New Roman", serif;
+  text-transform: none; letter-spacing: 0; text-decoration: none; vertical-align: 1px; cursor: help; opacity: .85; }
+.info:hover, .info:focus-visible { color: var(--accent); opacity: 1; }
+.pred-h { font-size: .72rem; margin-top: 8px; display: flex; align-items: center; gap: 2px; }
 .muted { color: var(--muted); }
 .error { color: var(--red); margin: 0; }
 .brand { font-size: 1.15rem; letter-spacing: -.01em; white-space: nowrap; }
@@ -106,7 +111,8 @@ main { max-width: 1600px; margin: 0 auto; padding: var(--gap); display: grid; ga
 @media (max-width: 1250px) { .kpis { grid-template-columns: repeat(4, 1fr); } }
 @media (max-width: 680px)  { .kpis { grid-template-columns: repeat(2, 1fr); } }
 .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px 4px; min-width: 0; }
-.kpi .l { font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi .l { display: flex; align-items: center; gap: 2px; font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; }
+.kpi .l > span { overflow: hidden; text-overflow: ellipsis; }
 .kpi .v { font-size: 1.35rem; font-weight: 700; line-height: 1.25; white-space: nowrap; }
 .kpi .v small { font-size: .75rem; font-weight: 500; color: var(--muted); margin-left: 2px; }
 .kpi .s { font-size: .78rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
