@@ -1,0 +1,209 @@
+"""AI coaching via Claude (structured JSON output), with a rule-based fallback."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from datetime import date, timedelta
+from typing import Any
+
+from .metrics import fmt_hms
+
+log = logging.getLogger(__name__)
+
+SPORT_ENUM = ["run", "bike", "swim", "brick", "strength", "mobility", "rest"]
+INTENSITY_ENUM = ["rest", "recovery", "easy", "moderate", "long", "tempo", "threshold", "vo2max", "race-pace"]
+
+WORKOUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "date": {"type": "string", "description": "YYYY-MM-DD"},
+        "sport": {"type": "string", "enum": SPORT_ENUM},
+        "title": {"type": "string"},
+        "duration_min": {"type": "integer"},
+        "intensity": {"type": "string", "enum": INTENSITY_ENUM},
+        "structure": {"type": "string", "description": "Warm-up / main set / cool-down with pace, HR or power targets"},
+        "purpose": {"type": "string"},
+    },
+    "required": ["date", "sport", "title", "duration_min", "intensity", "structure", "purpose"],
+    "additionalProperties": False,
+}
+
+COACH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "headline": {"type": "string", "description": "One-sentence summary of today's situation"},
+        "readiness": {
+            "type": "object",
+            "properties": {
+                "score": {"type": "integer", "description": "0-100"},
+                "status": {"type": "string", "enum": ["green", "amber", "red"]},
+                "summary": {"type": "string"},
+            },
+            "required": ["score", "status", "summary"],
+            "additionalProperties": False,
+        },
+        "today": WORKOUT_SCHEMA,
+        "plan": {"type": "array", "items": WORKOUT_SCHEMA, "description": "Upcoming days starting tomorrow"},
+        "weekly_focus": {"type": "string"},
+        "health_tips": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "enum": ["sleep", "nutrition", "hydration", "recovery", "stress", "strength", "mobility", "mindset"],
+                    },
+                    "tip": {"type": "string"},
+                },
+                "required": ["category", "tip"],
+                "additionalProperties": False,
+            },
+        },
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "race_outlook": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "event": {"type": "string"},
+                    "on_track": {"type": "string", "enum": ["ahead", "on track", "behind", "too early to tell"]},
+                    "assessment": {"type": "string"},
+                    "key_focus": {"type": "string"},
+                },
+                "required": ["event", "on_track", "assessment", "key_focus"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["headline", "readiness", "today", "plan", "weekly_focus", "health_tips", "warnings", "race_outlook"],
+    "additionalProperties": False,
+}
+
+SYSTEM_PROMPT = """You are an elite endurance coach (marathon and long-course triathlon) and a sports-science-literate \
+health advisor. You coach one athlete using objective Garmin data plus their subjective notes.
+
+Principles:
+- Evidence-based: ~80/20 polarized/pyramidal intensity distribution, progressive overload (weekly volume increases \
+<= ~10%, a down week every 3-4 weeks), sport-specific long sessions, bricks in triathlon build phases, 2x/week \
+strength & mobility, proper taper and post-race recovery.
+- Periodize toward the athlete's A races, respecting the phase given for each event. Balance concurrent goals \
+(e.g. marathon focus with maintenance swim/bike before a later triathlon).
+- Recovery signals override the plan: suppressed HRV vs baseline, elevated resting HR, poor sleep, low body battery, \
+high ATL/CTL ratio, negative TSB below about -25, or a subjective note of illness/pain -> reduce intensity or rest.
+- Give concrete, executable workouts: warm-up, main set, cool-down with pace (min/km), HR (bpm) and/or power targets \
+derived from the athlete data (max/rest HR, LTHR, FTP, goal paces). Respect availability, rest day and constraints.
+- Be honest about whether goals look realistic given current fitness and race predictions.
+- You are not a doctor: for chest pain, dizziness, persistent pain or illness symptoms, advise seeing a physician.
+- Keep text concise and practical. Write in the requested language."""
+
+
+def _compact_daily(daily: dict[str, dict], today: date, days: int) -> list[dict[str, Any]]:
+    keep = (
+        "rhr", "hrv", "hrv_status", "sleep_h", "sleep_score", "stress_avg", "bb_high", "bb_low",
+        "readiness", "readiness_feedback", "training_status", "acwr", "steps", "weight_kg",
+    )
+    out = []
+    for i in range(days - 1, -1, -1):
+        d = (today - timedelta(days=i)).isoformat()
+        rec = {k: v for k, v in daily.get(d, {}).items() if k in keep}
+        if rec:
+            out.append({"date": d, **rec})
+    return out
+
+
+def _compact_activities(activities: dict[str, dict], today: date, days: int) -> list[dict[str, Any]]:
+    since = (today - timedelta(days=days)).isoformat()
+    keep = ("date", "sport", "name", "distance_km", "duration_min", "pace", "avg_hr", "avg_power", "training_load", "te_label")
+    acts = sorted((a for a in activities.values() if a.get("date", "") >= since), key=lambda a: a.get("start", ""))
+    return [{k: a[k] for k in keep if k in a} for a in acts]
+
+
+def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[str, Any], today: date) -> dict[str, Any]:
+    preds = store.get("race_predictions") or {}
+    prev = (store.get("coach_history") or {}).get((today - timedelta(days=1)).isoformat())
+    notes = store.get("notes", {})
+    return {
+        "today": today.isoformat(),
+        "weekday": today.strftime("%A"),
+        "athlete": config.get("athlete", {}),
+        "availability": config.get("availability", {}),
+        "athlete_constraints": config.get("notes"),
+        "heart_rate": summary["hr"],
+        "events": summary["events"],
+        "focus_event": summary["focus_event"],
+        "fitness_now": summary["fitness"]["current"],
+        "fitness_last_14d": summary["fitness"]["series"][-14:],
+        "weekly_volume_last_8w": summary["weekly_volume"][-8:],
+        "recovery_trends": summary["recovery"],
+        "heuristic_readiness": summary["readiness_heuristic"],
+        "vo2max": summary["latest_vo2max"],
+        "garmin_race_predictions": {k.replace("_s", ""): fmt_hms(v) for k, v in preds.items() if k.endswith("_s")},
+        "daily_last_14d": _compact_daily(store.get("daily", {}), today, 14),
+        "activities_last_28d": _compact_activities(store.get("activities", {}), today, 28),
+        "athlete_notes_last_7d": {d: n for d, n in notes.items() if d >= (today - timedelta(days=7)).isoformat()},
+        "yesterdays_plan": prev.get("plan") if isinstance(prev, dict) else None,
+    }
+
+
+def ai_coach(context: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    import anthropic
+
+    coach_cfg = config.get("coach", {})
+    model = os.getenv("ANTHROPIC_MODEL") or coach_cfg.get("model") or "claude-sonnet-5-5"
+    plan_days = int(coach_cfg.get("plan_days", 7))
+    language = coach_cfg.get("language", "English")
+    user_msg = (
+        f"Here is my current data as JSON:\n\n{json.dumps(context, ensure_ascii=False, default=str)}\n\n"
+        f"Assess my readiness, prescribe today's session ({context['today']}, {context['weekday']}) and a plan "
+        f"for the next {plan_days} days starting tomorrow. Keep it consistent with yesterday's plan unless the data "
+        f"says otherwise. Include health tips (sleep, nutrition, recovery, stress) tailored to the data, warnings "
+        f"if any, and an outlook for each upcoming event. Language: {language}."
+    )
+    client = anthropic.Anthropic()
+    response = client.messages.create(
+        model=model,
+        max_tokens=16000,
+        system=SYSTEM_PROMPT,
+        messages=[{"role": "user", "content": user_msg}],
+        output_config={"format": {"type": "json_schema", "schema": COACH_SCHEMA}},
+    )
+    text = "".join(block.text for block in response.content if getattr(block, "type", "") == "text")
+    result = json.loads(text)
+    result["source"] = model
+    return result
+
+
+def _rest_or(sport: str, title: str, minutes: int, intensity: str, structure: str, purpose: str, d: date) -> dict:
+    return {
+        "date": d.isoformat(), "sport": sport, "title": title, "duration_min": minutes,
+        "intensity": intensity, "structure": structure, "purpose": purpose,
+    }
+
+
+def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[str, Any]:
+    """Deterministic advice when the AI is unavailable."""
+    score = summary["readiness_heuristic"]
+    flags = summary["recovery"]["flags"]
+    status = "green" if score >= 65 and not flags else "amber" if score >= 40 else "red"
+    rest_hr, max_hr = summary["hr"]["rest"], summary["hr"]["max"]
+    z2 = f"{int(rest_hr + 0.6 * (max_hr - rest_hr))}-{int(rest_hr + 0.7 * (max_hr - rest_hr))} bpm"
+    if status == "red":
+        today_w = _rest_or("rest", "Rest day", 0, "rest", "Full rest, light walk and mobility if you like.", "Recover; signals are suppressed.", today)
+    elif status == "amber":
+        today_w = _rest_or("run", "Easy aerobic run", 40, "easy", f"40 min easy, HR {z2}.", "Maintain aerobic stimulus with low stress.", today)
+    else:
+        today_w = _rest_or("run", "Aerobic run + strides", 55, "easy", f"45 min HR {z2}, then 6x20 s strides, 5 min cool-down.", "Aerobic base and economy.", today)
+    return {
+        "headline": f"Rule-based guidance (AI unavailable: {reason})",
+        "readiness": {"score": score, "status": status, "summary": "; ".join(flags) or "No negative recovery signals detected."},
+        "today": today_w,
+        "plan": [],
+        "weekly_focus": f"Focus event: {(summary.get('focus_event') or {}).get('name', 'n/a')} - phase {(summary.get('focus_event') or {}).get('phase', 'n/a')}.",
+        "health_tips": [{"category": "sleep", "tip": "Aim for 7.5-9 h of sleep; consistent bed and wake times."}],
+        "warnings": flags,
+        "race_outlook": [],
+        "source": "fallback",
+    }

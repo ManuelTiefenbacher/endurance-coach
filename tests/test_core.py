@@ -1,0 +1,135 @@
+from datetime import date
+
+import pytest
+
+from coach import crypto, metrics
+from coach.garmin import extract_activity, extract_daily
+
+
+def test_crypto_roundtrip_and_wrong_password():
+    env = crypto.encrypt_json({"hrv": 61, "note": "müde"}, "s3cret", iterations=1000)
+    assert crypto.decrypt_json(env, "s3cret") == {"hrv": 61, "note": "müde"}
+    with pytest.raises(Exception):
+        crypto.decrypt_json(env, "wrong")
+
+
+@pytest.mark.parametrize(
+    "key,sport",
+    [("treadmill_running", "run"), ("virtual_ride", "bike"), ("open_water_swimming", "swim"),
+     ("strength_training", "strength"), ("hiking", "other")],
+)
+def test_classify_sport(key, sport):
+    assert metrics.classify_sport(key) == sport
+
+
+def test_fitness_series_ctl_atl_tsb():
+    loads = {"2026-01-01": 100.0}
+    s = metrics.fitness_series(loads, date(2026, 1, 1), date(2026, 1, 3))
+    assert s[0]["ctl"] == pytest.approx(100 / 42, abs=0.05)
+    assert s[0]["atl"] == pytest.approx(100 / 7, abs=0.05)
+    assert s[0]["tsb"] == 0  # form uses the previous day's values
+    assert s[1]["tsb"] == pytest.approx(s[0]["ctl"] - s[0]["atl"], abs=0.05)
+
+
+def test_activity_load_falls_back_to_trimp():
+    act = {"duration_min": 60, "avg_hr": 150}
+    assert metrics.activity_load({"training_load": 88}, 50, 190) == 88
+    assert 60 < metrics.activity_load(act, 50, 190) < 150
+
+
+def test_training_phase_and_goal_pace():
+    events = metrics.event_status(
+        [{"name": "VCM", "date": date(2027, 4, 18), "sport": "run", "distance": "marathon", "goal_time": "3:10:00"}],
+        date(2026, 12, 6),
+    )
+    assert events[0]["phase"] == "base"
+    assert events[0]["goal_pace_per_km"] == "4:30"
+    assert metrics.training_phase(10, "run") == "taper"
+    assert metrics.training_phase(10, "triathlon") == "taper"
+    assert metrics.training_phase(20, "triathlon") == "race-specific / peak"
+    assert metrics.training_phase(-3, "run") == "post-race recovery"
+
+
+def test_recovery_flags_detect_suppressed_hrv_and_high_rhr():
+    today = date(2026, 3, 1)
+    daily = {}
+    for i in range(28):
+        d = date.fromordinal(today.toordinal() - i).isoformat()
+        recent = i < 7
+        daily[d] = {"hrv": 45 if recent else 65, "rhr": 58 if recent else 50, "sleep_h": 7.5}
+    flags = metrics.recovery_trends(daily, today)["flags"]
+    assert any("HRV" in f for f in flags)
+    assert any("Resting HR" in f for f in flags)
+
+
+def test_weekly_volume_buckets_by_iso_week():
+    acts = [
+        {"date": "2026-12-01", "sport": "run", "duration_min": 60, "distance_km": 12},
+        {"date": "2026-12-06", "sport": "bike", "duration_min": 120, "distance_km": 60},
+        {"date": "2026-11-20", "sport": "run", "duration_min": 30, "distance_km": 6},
+    ]
+    weeks = metrics.weekly_volume(acts, date(2026, 12, 6), weeks=2)
+    assert [w["week"] for w in weeks] == ["2026-11-23", "2026-11-30"]
+    assert weeks[1]["run"]["km"] == 12 and weeks[1]["bike"]["hours"] == 2
+    assert weeks[1]["total_hours"] == 3
+
+
+def test_extract_daily_from_garmin_shapes():
+    rec = extract_daily(
+        stats={"restingHeartRate": 48, "totalSteps": 9000, "bodyBatteryHighestValue": 88},
+        sleep={"dailySleepDTO": {"sleepTimeSeconds": 27000, "deepSleepSeconds": 5400, "sleepScores": {"overall": {"value": 82}}}},
+        hrv={"hrvSummary": {"lastNightAvg": 62, "weeklyAvg": 60, "status": "BALANCED", "baseline": {"balancedLow": 55}}},
+        readiness=[{"score": 74, "level": "HIGH", "recoveryTime": 600}],
+        training_status={
+            "mostRecentVO2Max": {"generic": {"vo2MaxPreciseValue": 54.2}},
+            "mostRecentTrainingStatus": {"latestTrainingStatusData": {"123": {
+                "primaryTrainingDevice": True, "trainingStatusFeedbackPhrase": "PRODUCTIVE_1",
+                "acuteTrainingLoadDTO": {"dailyTrainingLoadAcute": 500, "dailyTrainingLoadChronic": 450}}}},
+        },
+    )
+    assert rec["rhr"] == 48 and rec["sleep_h"] == 7.5 and rec["sleep_score"] == 82
+    assert rec["hrv"] == 62 and rec["hrv_status"] == "BALANCED"
+    assert rec["readiness"] == 74 and rec["recovery_time_h"] == 10
+    assert rec["vo2max_run"] == 54.2 and rec["training_status"] == "PRODUCTIVE_1"
+    assert extract_daily() == {}
+
+
+def test_ai_coach_parses_structured_response(monkeypatch):
+    import json
+    import sys
+    import types
+
+    from coach import ai, demo
+
+    today = date(2026, 12, 6)
+    store = demo.generate(days=60, today=today)
+    summary = metrics.build_summary(store, {"events": []}, today)
+    context = ai.build_context(store, summary, {}, today)
+    json.dumps(context)  # must be serializable
+
+    payload = {"headline": "Good to go", "readiness": {"score": 80, "status": "green", "summary": "ok"}}
+    captured = {}
+
+    class FakeMessages:
+        def create(self, **kwargs):
+            captured.update(kwargs)
+            block = types.SimpleNamespace(type="text", text=json.dumps(payload))
+            return types.SimpleNamespace(content=[types.SimpleNamespace(type="thinking"), block])
+
+    fake = types.SimpleNamespace(Anthropic=lambda: types.SimpleNamespace(messages=FakeMessages()))
+    monkeypatch.setitem(sys.modules, "anthropic", fake)
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+
+    result = ai.ai_coach(context, {"coach": {"model": "claude-test"}})
+    assert result["headline"] == "Good to go" and result["source"] == "claude-test"
+    assert captured["output_config"]["format"]["schema"] is ai.COACH_SCHEMA
+
+
+def test_extract_activity_run_pace():
+    act = extract_activity({
+        "activityId": 1, "activityName": "Easy", "startTimeLocal": "2026-12-05 07:00:00",
+        "activityType": {"typeKey": "running"}, "distance": 10000, "duration": 3000, "averageSpeed": 3.3333,
+        "averageHR": 140, "activityTrainingLoad": 80.4,
+    })
+    assert act["sport"] == "run" and act["date"] == "2026-12-05"
+    assert act["pace"] == 5.0 and act["distance_km"] == 10 and act["duration_min"] == 50

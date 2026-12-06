@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+_site/
+.env
+data/demo-store.enc
+# never commit plaintext data
+data/*.json
+garmin_tokens.json

@@ -1,0 +1,5 @@
+garminconnect==0.3.22
+anthropic>=2.17,<3
+cryptography>=43
+PyYAML>=6.0
+tzdata

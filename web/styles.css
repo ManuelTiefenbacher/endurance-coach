@@ -1,0 +1,95 @@
+:root {
+  --bg: #0f1419;
+  --card: #18202a;
+  --card-2: #1f2934;
+  --text: #e6edf3;
+  --muted: #8b98a5;
+  --accent: #3fb6ff;
+  --green: #3fd37d;
+  --amber: #f5b942;
+  --red: #ff5d5d;
+  --run: #ff7a45;
+  --bike: #3fb6ff;
+  --swim: #36d6c3;
+  --strength: #b78bff;
+  --other: #8b98a5;
+  --radius: 14px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.45;
+}
+h1, h2, h3 { margin: 0 0 .5rem; }
+h1 { font-size: 1.4rem; }
+h2 { font-size: 1.05rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.muted { color: var(--muted); font-size: .9rem; }
+.error { color: var(--red); }
+
+.lock { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }
+.lock-card { background: var(--card); padding: 2rem; border-radius: var(--radius); width: min(380px, 100%); display: grid; gap: .8rem; }
+input[type=password], select {
+  background: var(--card-2); border: 1px solid #2d3a47; color: var(--text);
+  padding: .7rem .8rem; border-radius: 10px; font-size: 1rem;
+}
+.remember { font-size: .9rem; color: var(--muted); }
+button, .btn {
+  background: var(--accent); color: #06121c; border: 0; border-radius: 10px; padding: .65rem 1rem;
+  font-weight: 600; cursor: pointer; text-decoration: none; font-size: .95rem; display: inline-block;
+}
+.btn.ghost { background: transparent; color: var(--muted); border: 1px solid #2d3a47; }
+
+main { max-width: 1280px; margin: 0 auto; padding: 1rem; display: grid; gap: 1rem; }
+.topbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .8rem; }
+.actions { display: flex; gap: .5rem; }
+.grid { display: grid; gap: 1rem; }
+.grid.two { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+.grid.events { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.grid.kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+@media (max-width: 520px) { .grid.two { grid-template-columns: 1fr; } }
+.card { background: var(--card); border-radius: var(--radius); padding: 1.1rem 1.2rem; min-width: 0; }
+
+.event { border-left: 4px solid var(--accent); }
+.event .countdown { font-size: 2rem; font-weight: 700; }
+.pill { display: inline-block; padding: .1rem .55rem; border-radius: 99px; background: var(--card-2); font-size: .8rem; margin-right: .3rem; }
+
+.readiness { display: flex; align-items: center; gap: 1rem; margin: .5rem 0 1rem; }
+.gauge {
+  --pct: 50; --col: var(--amber);
+  width: 84px; height: 84px; border-radius: 50%; flex: none;
+  background: conic-gradient(var(--col) calc(var(--pct) * 1%), var(--card-2) 0);
+  display: grid; place-items: center;
+}
+.gauge span { width: 66px; height: 66px; border-radius: 50%; background: var(--card); display: grid; place-items: center; font-size: 1.4rem; font-weight: 700; }
+.headline { font-size: 1.1rem; font-weight: 600; }
+.warn { background: rgba(255, 93, 93, .1); border-left: 3px solid var(--red); padding: .5rem .7rem; border-radius: 6px; margin: .4rem 0; font-size: .92rem; }
+
+.workout .title { font-size: 1.25rem; font-weight: 700; margin: .2rem 0 .4rem; }
+.workout pre { white-space: pre-wrap; font-family: inherit; background: var(--card-2); padding: .7rem .8rem; border-radius: 10px; margin: .6rem 0; }
+.sport { font-weight: 700; text-transform: uppercase; font-size: .78rem; letter-spacing: .05em; }
+.sport.run { color: var(--run); } .sport.bike { color: var(--bike); } .sport.swim { color: var(--swim); }
+.sport.strength, .sport.mobility { color: var(--strength); } .sport.brick { color: var(--amber); } .sport.rest { color: var(--muted); }
+
+.plan { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .8rem; }
+.plan .day { background: var(--card-2); border-radius: 12px; padding: .8rem; font-size: .9rem; }
+.plan .day details summary { cursor: pointer; color: var(--accent); margin-top: .4rem; }
+.plan .day pre { white-space: pre-wrap; font-family: inherit; margin: .4rem 0 0; }
+
+.kpi .value { font-size: 1.6rem; font-weight: 700; }
+.kpi .sub { font-size: .8rem; color: var(--muted); }
+.up { color: var(--green); } .down { color: var(--red); }
+
+.tips { padding-left: 1.1rem; margin: 0; display: grid; gap: .5rem; }
+.tips b { text-transform: capitalize; }
+.outlook-item { margin-bottom: .8rem; }
+
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid #263240; white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; }
+canvas { max-height: 300px; }
+#history { margin-top: .8rem; }

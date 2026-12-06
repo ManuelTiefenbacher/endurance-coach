@@ -1,0 +1,46 @@
+# Athlete profile & goals. Fed to the metrics engine and the AI coach.
+# NOTE: this file is committed in plain text. If your repo is public, keep it non-sensitive.
+# Leave values as null if unknown - Garmin data / sensible defaults are used instead.
+
+athlete:
+  name: Me
+  sex: male              # male | female  (used for TRIMP fallback load calculation)
+  birth_year: null
+  max_hr: null           # bpm; estimated from activities if null
+  resting_hr: null       # bpm; taken from Garmin if null
+  lthr_run: null         # lactate threshold HR running (bpm)
+  ftp_bike: null         # watts
+  css_swim: null         # critical swim speed, e.g. "1:45" per 100m
+  weight_kg: null
+
+availability:
+  weekly_hours: 9        # realistic average training hours per week
+  rest_day: Monday
+  long_run_day: Sunday
+  long_ride_day: Saturday
+  pool_access: true
+  indoor_trainer: true
+  strength_sessions_per_week: 2
+
+# Injuries, constraints, preferences - free text the coach should respect.
+notes: >-
+  Prefers structured workouts. No current injuries.
+
+events:
+  - name: Vienna City Marathon
+    date: 2027-04-18     # verify the official date
+    sport: run
+    distance: marathon
+    goal_time: "3:10:00"
+    priority: A
+  - name: Moet Triathlon 70.3
+    date: 2027-08-29
+    sport: triathlon
+    distance: "70.3"
+    goal_time: "5:00:00"
+    priority: A
+
+coach:
+  language: English
+  model: claude-sonnet-5-5   # overridable via ANTHROPIC_MODEL env var
+  plan_days: 7

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏃</text></svg>" />
+  <title>Endurance Coach</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <section id="lock" class="lock">
+    <form id="unlock-form" class="lock-card">
+      <h1>🏃‍♂️🚴‍♂️🏊‍♂️ Endurance Coach</h1>
+      <p class="muted">Your data is encrypted. Enter the dashboard password.</p>
+      <input id="password" type="password" autocomplete="current-password" placeholder="Password" required autofocus />
+      <label class="remember"><input id="remember" type="checkbox" /> Remember on this device</label>
+      <button type="submit">Unlock</button>
+      <p id="lock-error" class="error" hidden></p>
+    </form>
+  </section>
+
+  <main id="app" hidden>
+    <header class="topbar">
+      <div>
+        <h1>Endurance Coach</h1>
+        <span id="updated" class="muted"></span>
+      </div>
+      <div class="actions">
+        <a id="log-feeling" class="btn" target="_blank" rel="noopener">✍️ Log how I feel / re-sync</a>
+        <button id="lock-btn" class="btn ghost" type="button">Lock</button>
+      </div>
+    </header>
+
+    <section id="events" class="grid events"></section>
+
+    <section class="grid two">
+      <article class="card" id="coach-card"></article>
+      <article class="card" id="today-card"></article>
+    </section>
+
+    <section class="card">
+      <h2>Next days</h2>
+      <div id="plan" class="plan"></div>
+    </section>
+
+    <section id="kpis" class="grid kpis"></section>
+
+    <section class="grid two">
+      <article class="card"><h2>Fitness · Fatigue · Form</h2><canvas id="chart-fitness"></canvas></article>
+      <article class="card"><h2>Weekly volume (hours)</h2><canvas id="chart-volume"></canvas></article>
+      <article class="card"><h2>HRV &amp; resting HR</h2><canvas id="chart-hrv"></canvas></article>
+      <article class="card"><h2>Sleep</h2><canvas id="chart-sleep"></canvas></article>
+    </section>
+
+    <section class="grid two">
+      <article class="card"><h2>Health &amp; recovery tips</h2><ul id="tips" class="tips"></ul></article>
+      <article class="card"><h2>Race outlook</h2><div id="outlook"></div></article>
+    </section>
+
+    <section class="card">
+      <h2>Recent activities</h2>
+      <div class="table-wrap"><table id="activities"></table></div>
+    </section>
+
+    <section class="card">
+      <h2>Coach history</h2>
+      <select id="history-select"></select>
+      <div id="history"></div>
+    </section>
+  </main>
+</body>
+</html>

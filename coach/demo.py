@@ -1,0 +1,71 @@
+"""Synthetic data so the dashboard can be previewed without a Garmin account."""
+
+from __future__ import annotations
+
+import math
+import random
+from datetime import date, timedelta
+from typing import Any
+
+WEEK_TEMPLATE = [  # (sport, minutes, avg_hr, label) per weekday Mon..Sun
+    None,
+    ("run", 60, 150, "Tempo run"),
+    ("swim", 45, 135, "Endurance swim"),
+    ("run", 50, 140, "Easy run"),
+    ("strength", 40, 115, "Strength"),
+    ("bike", 120, 135, "Long ride"),
+    ("run", 110, 145, "Long run"),
+]
+
+
+def generate(days: int = 150, today: date | None = None, seed: int = 7) -> dict[str, Any]:
+    rnd = random.Random(seed)
+    today = today or date.today()
+    daily: dict[str, dict] = {}
+    activities: dict[str, dict] = {}
+    for i in range(days, -1, -1):
+        d = today - timedelta(days=i)
+        progress = 1 - i / days
+        fatigue = 6 * math.sin(i / 5)
+        daily[d.isoformat()] = {
+            "rhr": round(52 - 4 * progress + fatigue / 3 + rnd.uniform(-1.5, 1.5)),
+            "hrv": round(58 + 8 * progress - fatigue + rnd.uniform(-4, 4)),
+            "hrv_status": "BALANCED",
+            "sleep_h": round(rnd.uniform(6.2, 8.6), 2),
+            "sleep_deep_h": round(rnd.uniform(1.0, 1.8), 2),
+            "sleep_rem_h": round(rnd.uniform(1.2, 2.0), 2),
+            "sleep_score": rnd.randint(62, 92),
+            "stress_avg": rnd.randint(20, 42),
+            "bb_high": rnd.randint(60, 98),
+            "bb_low": rnd.randint(5, 30),
+            "steps": rnd.randint(6000, 16000),
+            "readiness": rnd.randint(40, 90),
+            "vo2max_run": round(52 + 3 * progress, 1),
+            "vo2max_bike": round(50 + 2 * progress, 1),
+            "training_status": "PRODUCTIVE_1",
+        }
+        tpl = WEEK_TEMPLATE[d.weekday()]
+        if tpl and rnd.random() > 0.08:
+            sport, minutes, hr, label = tpl
+            minutes = round(minutes * (0.75 + 0.4 * progress) * rnd.uniform(0.9, 1.1))
+            speed = {"run": 3.3, "bike": 8.3, "swim": 0.75}.get(sport)
+            pace = None
+            if speed:
+                pace = round({"run": 1000 / speed / 60, "swim": 100 / speed / 60, "bike": speed * 3.6}[sport], 2)
+            act_id = f"demo{d.isoformat()}"
+            activities[act_id] = {
+                "id": act_id, "date": d.isoformat(), "start": f"{d.isoformat()} 07:00:00", "name": label,
+                "type": {"run": "running", "bike": "road_biking", "swim": "lap_swimming"}.get(sport, "strength_training"),
+                "sport": sport, "duration_min": minutes,
+                "distance_km": round(speed * minutes * 60 / 1000, 2) if speed else None,
+                "pace": pace, "avg_hr": hr + rnd.randint(-5, 5), "max_hr": hr + 25,
+                "training_load": round(minutes * (hr - 100) / 25 * rnd.uniform(0.9, 1.1), 1),
+                "aerobic_te": round(rnd.uniform(2.5, 4.2), 1), "te_label": "AEROBIC_BASE",
+            }
+            activities[act_id] = {k: v for k, v in activities[act_id].items() if v is not None}
+    return {
+        "daily": daily,
+        "activities": activities,
+        "race_predictions": {"5k_s": 1185, "10k_s": 2480, "half_s": 5460, "marathon_s": 11580},
+        "notes": {today.isoformat(): "Demo mode - synthetic data."},
+    }

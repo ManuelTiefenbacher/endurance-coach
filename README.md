@@ -1,0 +1,79 @@
+# 🏃‍♂️🚴‍♂️🏊‍♂️ Endurance Coach
+
+Personal health & performance tracker for endurance events. Every morning a GitHub Action pulls your
+Garmin Connect data, computes training-load and recovery metrics, asks Claude for coaching, and publishes
+an **encrypted** web dashboard on GitHub Pages.
+
+**Goals configured:** Vienna City Marathon (sub 3:10) → Moet Triathlon 70.3 (sub 5:00), see `config/athlete.yaml`.
+
+## How it works
+
+```
+GitHub Actions (daily 06:30 CET, or manual "Run workflow" with a note)
+  ├─ coach/garmin.py    sleep, HRV, resting HR, stress, body battery, readiness, training status,
+  │                     VO2max, activities, weight, race predictions  (garminconnect library)
+  ├─ coach/metrics.py   CTL/ATL/TSB (fitness/fatigue/form), weekly volume per sport,
+  │                     HRV/RHR/sleep trends + red flags, race countdown & training phase
+  ├─ coach/ai.py        Claude → readiness, today's workout, 7-day plan, health tips,
+  │                     warnings, race outlook (structured JSON; rule-based fallback)
+  └─ data/store.enc     AES-256-GCM encrypted, committed back to the repo
+GitHub Pages: web/ dashboard → decrypts store.enc in your browser with your password
+```
+
+All health data is encrypted before it touches the repo or Pages, so the repo can be public
+(GitHub Pages on a private repo needs a paid plan). Garmin tokens are encrypted separately with a key
+that never reaches the browser.
+
+## Setup
+
+1. **Create a GitHub repo** and push this folder:
+   ```powershell
+   git remote add origin https://github.com/<you>/endurance-coach.git
+   git push -u origin main
+   ```
+2. **Get Garmin tokens locally** (handles MFA; your password is never stored):
+   ```powershell
+   python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt
+   .\.venv\Scripts\python scripts\garmin_login.py
+   ```
+3. **Add repository secrets** (Settings → Secrets and variables → Actions):
+
+   | Secret | Value |
+   |---|---|
+   | `DASHBOARD_PASSWORD` | A strong passphrase (it protects your health data, use 5+ random words) |
+   | `GARMIN_TOKENS` | Token JSON printed by `garmin_login.py` |
+   | `GARMIN_TOKEN_KEY` | Random key printed by `garmin_login.py` |
+   | `ANTHROPIC_API_KEY` | From console.anthropic.com |
+   | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | *Optional* fallback, only works without MFA |
+
+   Optional repository **variable** `ANTHROPIC_MODEL` (default `claude-sonnet-5-5`, about $1–3/month).
+4. **Enable Pages**: Settings → Pages → Source: **GitHub Actions**.
+5. **First run**: Actions → *Daily sync & coach* → *Run workflow*. It backfills 120 days the first time.
+6. Open `https://<you>.github.io/endurance-coach/` and unlock with your password.
+
+## Daily use
+
+- The dashboard updates every morning automatically.
+- **Tell the coach how you feel**: click *✍️ Log how I feel* on the dashboard (or use the GitHub mobile
+  app) → *Run workflow* → enter a note such as "slept badly, left calf tight". The note is stored and the
+  plan is regenerated.
+- Edit `config/athlete.yaml` for max HR, LTHR, FTP, CSS, weekly hours, rest day, injuries, and events.
+  The more you fill in, the more precise the workout targets.
+
+## Local development
+
+```powershell
+$env:DASHBOARD_PASSWORD = "demo"
+.\.venv\Scripts\python -m coach.pipeline --demo --no-ai --site _site   # synthetic data
+.\.venv\Scripts\python -m http.server -d _site 8000                    # open http://localhost:8000
+.\.venv\Scripts\python -m pytest -q
+```
+
+Pipeline options: `--days N` (re-sync window), `--note "..."`, `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
+
+## Notes and limitations
+
+- `garminconnect` is an **unofficial** API client. Garmin changes can break it. If that happens, update the
+  pinned version in `requirements.txt`. If tokens expire, re-run `garmin_login.py` and update `GARMIN_TOKENS`.
+- Training load uses Garmin's per-activity load (EPOC). Without it, the tracker falls back to Banister TRIMP from HR.
+- AI suggestions do not replace medical advice. See a doctor if you have pain, illness, or cardiac symptoms.
