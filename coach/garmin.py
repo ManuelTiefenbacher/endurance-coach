@@ -11,6 +11,8 @@ from .metrics import classify_sport
 
 log = logging.getLogger(__name__)
 
+PREDICTION_HISTORY_DAYS = 120
+
 
 def dig(obj: Any, *path: Any, default: Any = None) -> Any:
     """Safely walk nested dicts/lists."""
@@ -240,6 +242,16 @@ def extract_race_predictions(raw: Any) -> dict[str, Any] | None:
     return out if len(out) > 1 else None
 
 
+def extract_race_prediction_history(raw: Any) -> dict[str, dict[str, Any]]:
+    """Daily race predictions (list of entries) -> {date: {5k_s, 10k_s, half_s, marathon_s}}."""
+    out: dict[str, dict[str, Any]] = {}
+    for entry in raw if isinstance(raw, list) else []:
+        pred = extract_race_predictions(entry)
+        if pred and pred.get("date"):
+            out[pred.pop("date")] = pred
+    return out
+
+
 def extract_weights(raw: Any) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for entry in dig(raw, "dateWeightList", default=[]) or []:
@@ -324,3 +336,8 @@ def sync(client, store: dict[str, Any], days: int, today: date, pause: float = 0
     preds = extract_race_predictions(_safe(client.get_race_predictions))
     if preds:
         store["race_predictions"] = preds
+
+    history = extract_race_prediction_history(_safe(
+        client.get_race_predictions, (today - timedelta(days=PREDICTION_HISTORY_DAYS)).isoformat(), today.isoformat(), "daily"))
+    store.setdefault("race_prediction_history", {}).update(history)
+    log.info("race prediction history: %d days fetched", len(history))

@@ -74,5 +74,17 @@ def generate(days: int = 150, today: date | None = None, seed: int = 7) -> dict[
         "daily": daily,
         "activities": activities,
         "race_predictions": {"5k_s": 1185, "10k_s": 2480, "half_s": 5460, "marathon_s": 11580},
+        "race_prediction_history": {
+            (today - timedelta(days=i)).isoformat(): {
+                "5k_s": round(1185 + i * 0.9), "10k_s": round(2480 + i * 2), "half_s": round(5460 + i * 4.5 + rnd.uniform(-20, 20)),
+                "marathon_s": round(11580 + i * 11 + rnd.uniform(-60, 60)),
+            } for i in range(120, -1, -1)
+        },
+        "outlook_history": {
+            (today - timedelta(days=i)).isoformat(): [
+                {"event": "Vienna City Marathon", "on_track": "behind" if i > 70 else "on track"},
+                {"event": "Moet Triathlon 70.3", "on_track": "too early to tell" if i > 30 else "on track"},
+            ] for i in range(60, 0, -1)
+        },
         "notes": {today.isoformat(): "Demo mode - synthetic data."},
     }

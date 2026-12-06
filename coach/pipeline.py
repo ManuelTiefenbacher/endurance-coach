@@ -61,6 +61,17 @@ def prune(store: dict[str, Any], today: date) -> None:
     store["activities"] = {k: a for k, a in store.get("activities", {}).items() if a.get("date", "") >= cutoff}
     hist_cut = (today - timedelta(days=COACH_HISTORY_DAYS)).isoformat()
     store["coach_history"] = {d: v for d, v in store.get("coach_history", {}).items() if d >= hist_cut}
+    for key in ("race_prediction_history", "outlook_history"):
+        store[key] = {d: v for d, v in store.get(key, {}).items() if d >= cutoff}
+
+
+def record_outlook(store: dict[str, Any]) -> None:
+    """Compact per-day log of the AI race verdicts (outlives the 60-day coach history)."""
+    hist = store.setdefault("outlook_history", {})
+    for day, coach in (store.get("coach_history") or {}).items():
+        items = coach.get("race_outlook") if isinstance(coach, dict) and coach.get("source") != "fallback" else None
+        if items:
+            hist[day] = [{"event": o.get("event"), "on_track": o.get("on_track")} for o in items]
 
 
 def sync_garmin(store: dict[str, Any], days: int | None, today: date) -> None:
@@ -151,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     store["summary"] = summary
     store["coach"] = result
     store.setdefault("coach_history", {})[today.isoformat()] = result
+    record_outlook(store)
     store["config"] = {"events": summary["events"], "athlete_name": config.get("athlete", {}).get("name")}
     store["updated_at"] = result["generated_at"]
     prune(store, today)

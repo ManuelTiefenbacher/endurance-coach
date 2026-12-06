@@ -168,6 +168,7 @@ function render(data) {
   renderHistory(data.coach_history || {});
   hydrateInfo();
   hydrateSrc();
+  $("#ol-more").addEventListener("toggle", (e) => { if (e.target.open && window.Chart) renderOutlookTrend(data); });
   const draw = () => renderCharts(s, daily);
   window.Chart ? draw() : window.addEventListener("load", draw);
 }
@@ -404,7 +405,68 @@ function renderOutlook(items, events, preds) {
       <div class="ol-head"><span>${esc(o.event)}</span><span class="tag ${o.on_track === "behind" ? "bad" : o.on_track === "too early to tell" ? "" : "good"}">${esc(o.on_track)}</span></div>
       <div class="small">${esc(o.assessment)}</div>
       <div class="small"><span class="muted">Focus ·</span> ${esc(o.key_focus)}</div>
-    </div>`).join("") || "<div class='small'>AI race assessment appears once the coach is enabled.</div>") + predHtml;
+    </div>`).join("") || "<div class='small'>AI race assessment appears once the coach is enabled.</div>") + predHtml + `
+    <details class="ol-more" id="ol-more">
+      <summary>Outlook trend · last 120 days</summary>
+      <div class="ph">Garmin predicted times ${info("racePred")} ${src("garmin", { mini: true })}</div>
+      <div class="chart sm"><canvas id="chart-pred"></canvas></div>
+      <div class="ph">Fitness drivers <span class="hint">VO₂max · CTL</span> ${src("garmin", { mini: true })}${src("script", { mini: true })}</div>
+      <div class="chart sm"><canvas id="chart-drivers"></canvas></div>
+      <div class="ph">AI verdict per day ${src("ai", { mini: true, raw: true })}</div>
+      <div id="ontrack" class="ontrack"></div>
+    </details>`;
+}
+
+const OT_COLORS = { ahead: COLORS.green, "on track": "#2fa866", behind: COLORS.red, "too early to tell": "#56616d" };
+
+function renderOutlookTrend(data) {
+  const s = data.summary || {};
+  const days = lastDays({}, 120, s.today).map((x) => x.date);
+  const labels = days.map(dateLabel);
+  const ph = data.race_prediction_history || {};
+  const marathon = (s.events || []).find((e) => e.distance === "marathon" && e.days_out >= 0);
+  const goal = parseHms(marathon?.goal_time);
+  const pick = (k) => days.map((d) => ph[d]?.[k] ?? null);
+  const timeTicks = { callback: (v) => fmtSec(v) };
+  chart("chart-pred", {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        { label: "Marathon", data: pick("marathon_s"), borderColor: COLORS.run, spanGaps: true, tension: .3, yAxisID: "y" },
+        ...(goal ? [{ label: `Goal ${marathon.goal_time}`, data: days.map(() => goal), borderColor: COLORS.green, borderDash: [4, 3], borderWidth: 1.2, yAxisID: "y" }] : []),
+        { label: "Half", data: pick("half_s"), borderColor: COLORS.bike, spanGaps: true, tension: .3, yAxisID: "y1" },
+      ],
+    },
+    options: {
+      scales: { x: { ticks }, y: { ticks: { ...timeTicks, stepSize: 300 } }, y1: { position: "right", grid: { display: false }, ticks: { ...timeTicks, stepSize: 180 } } },
+      plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmtSec(c.parsed.y)}${c.dataset.label === "Marathon" && goal ? ` (${c.parsed.y > goal ? "+" : "−"}${fmtSec(Math.abs(c.parsed.y - goal))} vs goal)` : ""}` } } },
+    },
+  });
+
+  const daily = data.daily || {};
+  const fit = Object.fromEntries((s.fitness?.series || []).map((x) => [x.date, x]));
+  chart("chart-drivers", {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        { label: "VO₂max run", data: days.map((d) => daily[d]?.vo2max_run ?? null), borderColor: COLORS.run, spanGaps: true, yAxisID: "y" },
+        { label: "VO₂max bike", data: days.map((d) => daily[d]?.vo2max_bike ?? null), borderColor: COLORS.bike, spanGaps: true, yAxisID: "y" },
+        { label: "CTL", data: days.map((d) => fit[d]?.ctl ?? null), borderColor: COLORS.green, borderDash: [3, 3], spanGaps: true, tension: .3, yAxisID: "y1" },
+      ],
+    },
+    options: { scales: { x: { ticks }, y: {}, y1: { position: "right", grid: { display: false } } } },
+  });
+
+  const oh = data.outlook_history || {};
+  const events = [...new Set(days.flatMap((d) => (oh[d] || []).map((o) => o.event)))];
+  $("#ontrack").innerHTML = events.length ? events.map((ev) => `
+    <div class="ot-row"><span class="ot-n" title="${esc(ev)}">${esc(ev)}</span><div class="ot-cells">${days.map((d) => {
+      const o = (oh[d] || []).find((x) => x.event === ev);
+      return `<i style="background:${o ? OT_COLORS[o.on_track] || COLORS.muted : "transparent"}" title="${dateLabel(d)}: ${esc(o?.on_track || "no AI verdict")}"></i>`;
+    }).join("")}</div></div>`).join("") + `<div class="ot-legend">${Object.entries(OT_COLORS).map(([k, c]) => `<span><i style="background:${c}"></i>${k}</span>`).join("")}</div>`
+    : "<div class='small'>Collected from each AI coach run.</div>";
 }
 
 function renderTips(tips) {

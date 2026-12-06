@@ -94,6 +94,23 @@ def test_extract_daily_from_garmin_shapes():
     assert extract_daily() == {}
 
 
+def test_race_prediction_history_and_outlook_log():
+    from coach.garmin import extract_race_prediction_history
+    from coach.pipeline import record_outlook
+
+    hist = extract_race_prediction_history([
+        {"calendarDate": "2026-12-05", "timeMarathon": 11600, "timeHalfMarathon": 5500},
+        {"calendarDate": "2026-12-06", "timeMarathon": 11580}, {"bogus": 1},
+    ])
+    assert hist == {"2026-12-05": {"marathon_s": 11600, "half_s": 5500}, "2026-12-06": {"marathon_s": 11580}}
+    store = {"coach_history": {
+        "2026-12-05": {"source": "gemini-x", "race_outlook": [{"event": "VCM", "on_track": "behind", "assessment": "..."}]},
+        "2026-12-06": {"source": "fallback", "race_outlook": []},
+    }}
+    record_outlook(store)
+    assert store["outlook_history"] == {"2026-12-05": [{"event": "VCM", "on_track": "behind"}]}
+
+
 def test_extract_daily_stress_by_hour_and_bedtime():
     # 1 h GMT -> local offset; samples at 08:00 and 08:03 GMT = 09 h local; negative values are activity/no data
     base = 1_765_000_800_000 - (1_765_000_800_000 % 86_400_000) + 8 * 3_600_000

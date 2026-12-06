@@ -201,3 +201,16 @@ td.pgood { background: rgba(62, 207, 122, .14); color: #a5ecc3; }
 .hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 1px; height: 18px; }
 .hours div { border-radius: 2px; }
 .hours-x { display: flex; justify-content: space-between; font-size: .62rem; color: var(--muted); }
+
+/* ---------- race outlook trend */
+.ol-more { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
+.ol-more summary { cursor: pointer; color: var(--accent); font-size: .85rem; font-weight: 600; }
+.ol-more summary:hover { text-decoration: underline; }
+.chart.sm { height: 150px; }
+.ontrack { display: grid; gap: 3px; }
+.ot-row { display: grid; grid-template-columns: 92px 1fr; gap: 6px; align-items: center; font-size: .75rem; }
+.ot-n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.ot-cells { display: grid; grid-template-columns: repeat(120, 1fr); height: 12px; gap: 0; }
+.ot-cells i { display: block; }
+.ot-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: .68rem; color: var(--muted); margin-top: 2px; }
+.ot-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 3px; }
