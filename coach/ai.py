@@ -103,8 +103,14 @@ COACH_SCHEMA = {
                     "on_track": {"type": "string", "enum": ["ahead", "on track", "behind", "too early to tell"]},
                     "assessment": {"type": "string"},
                     "key_focus": {"type": "string"},
+                    "phase_focus": {
+                        "type": "array", "items": {"type": "string"},
+                        "description": "3-5 personalised priorities for the CURRENT preparation phase of this event "
+                                       "besides pace and heart rate (strength, mobility, fuelling, sleep, technique, "
+                                       "equipment, mental, logistics), based on the athlete's data",
+                    },
                 },
-                "required": ["event", "on_track", "assessment", "key_focus"],
+                "required": ["event", "on_track", "assessment", "key_focus", "phase_focus"],
                 "additionalProperties": False,
             },
         },
@@ -127,6 +133,8 @@ strength & mobility, proper taper and post-race recovery.
 high ATL/CTL ratio, negative TSB below about -25, or a subjective note of illness/pain -> reduce intensity or rest.
 - Give concrete, executable workouts: warm-up, main set, cool-down with pace (min/km), HR (bpm) and/or power targets \
 derived from the athlete data (max/rest HR, LTHR, FTP, goal paces). Respect availability, rest day and constraints.
+- race_outlook.phase_focus: what matters in the event's current phase apart from pace/HR, personalised to my \
+data (e.g. weak sleep -> sleep routine, low strength frequency -> strength). Use events[].phase_guide as a starting point.
 - Be honest about whether goals look realistic given current fitness and race predictions.
 - today_alternative: an equivalent option for today in the other main sport (ride instead of run, run instead of \
 ride; swap impact for non-impact when legs are sore) with comparable duration/intensity and its own HR/power/pace targets.
@@ -171,7 +179,7 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
         "availability": config.get("availability", {}),
         "athlete_constraints": config.get("notes"),
         "heart_rate": summary["hr"],
-        "events": summary["events"],
+        "events": [{k: v for k, v in e.items() if k != "phase_timeline"} for e in summary["events"]],
         "focus_event": summary["focus_event"],
         "fitness_now": summary["fitness"]["current"],
         "fitness_last_14d": summary["fitness"]["series"][-14:],

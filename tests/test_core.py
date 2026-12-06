@@ -50,6 +50,16 @@ def test_training_phase_and_goal_pace():
     assert metrics.training_phase(-3, "run") == "post-race recovery"
 
 
+def test_event_phase_timeline_and_guide():
+    ev = metrics.event_status(
+        [{"name": "Moet 70.3", "date": "2027-08-29", "distance": "70.3"}], date(2027, 7, 10))[0]
+    assert ev["sport"] == "tri" and ev["phase"] == "race-specific / peak"
+    tl = {p["phase"]: p for p in ev["phase_timeline"]}
+    assert tl["build"]["start"] == "2027-05-09" and tl["taper"]["start"] == "2027-08-15"  # 16 weeks / 14 days out
+    assert ev["next_phase"] == {"phase": "taper", "start": "2027-08-15", "days": 36}
+    assert any("brick" in f.lower() for f in ev["phase_guide"]["focus"]) and ev["phase_guide"]["benefit"]
+
+
 def test_recovery_flags_detect_suppressed_hrv_and_high_rhr():
     today = date(2026, 3, 1)
     daily = {}

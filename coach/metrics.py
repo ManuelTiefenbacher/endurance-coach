@@ -177,13 +177,101 @@ def recovery_trends(daily: dict[str, dict], today: date) -> dict[str, Any]:
 # ---------------------------------------------------------------- events
 
 
+TRI_DISTANCES = {"70.3", "140.6", "ironman", "olympic", "sprint", "half-ironman"}
+# phase -> (weeks before race where the phase starts, label). Taper length depends on the discipline.
+PHASE_ORDER = ["base", "build", "race-specific / peak", "taper", "race", "post-race recovery"]
+
+PHASE_GUIDE: dict[str, dict[str, Any]] = {
+    "base": {
+        "goal": "Build the aerobic engine, durability and robustness for the harder blocks later.",
+        "benefit": "More mitochondria and capillaries, a higher fat-burning rate and stronger tendons and bones. "
+                   "Everything you add later sits on top of this, and a wider base means more training you can absorb "
+                   "without getting injured.",
+        "focus": {
+            "all": ["Heavy strength training 2x/week (squats, deadlifts, calf raises, single-leg work)",
+                    "Mobility and running drills (hips, ankles, thoracic spine)",
+                    "Consistent sleep schedule; 7.5-9 h is when adaptation happens",
+                    "Reach race weight slowly through diet quality, not deficits on training days"],
+            "run": ["Strides 2x/week to keep running economy", "Gradual long-run growth (max +10%/week)"],
+            "tri": ["Swim technique: 2-3 short frequent sessions with drills beat one long swim",
+                    "Bike fit check before volume grows", "Indoor-trainer routine and cadence work (85-95 rpm)"],
+        },
+    },
+    "build": {
+        "goal": "Raise threshold and VO2max while volume keeps growing.",
+        "benefit": "Lactate threshold rises, so the race pace you can hold costs less. Your body learns to clear "
+                   "lactate and you get used to sustained discomfort.",
+        "focus": {
+            "all": ["Keep strength at 1-2x/week, lower reps, more power (jumps, hill sprints)",
+                    "Train the gut: 60-90 g carbs/h on long sessions",
+                    "Recovery weeks every 3rd-4th week; protect sleep after key sessions",
+                    "Protein around 1.6-2.0 g/kg spread across the day"],
+            "run": ["Hill reps for running power and economy", "Shoe rotation: pick and test the race shoe"],
+            "tri": ["Brick sessions (bike then run) every 1-2 weeks", "Open-water skills: sighting, drafting, wetsuit",
+                    "Aero position: build time in the bars"],
+        },
+    },
+    "race-specific / peak": {
+        "goal": "Make race pace and race fuelling routine; this is when you get specific.",
+        "benefit": "Race-specific long sessions train the exact energy systems, muscles and fuelling you will use "
+                   "on race day, and build the confidence that the goal pace is sustainable.",
+        "focus": {
+            "all": ["Rehearse race-day nutrition exactly (products, timing, fluid, sodium)",
+                    "Race-kit dress rehearsal: shoes, clothing, gels, no new items after this",
+                    "Mental: pacing plan, cue words, visualisation of the hard km",
+                    "Strength down to 1 maintenance session/week"],
+            "run": ["Long runs with marathon-pace blocks (e.g. 3x5 km at MP)", "Study the course (elevation, aid stations)"],
+            "tri": ["Race-simulation bricks at 70.3 power/pace", "Transition practice (T1/T2) and race-morning routine",
+                    "Heat acclimatisation if the race could be hot"],
+        },
+    },
+    "taper": {
+        "goal": "Shed fatigue while keeping fitness: volume down 40-60 %, keep some intensity.",
+        "benefit": "Glycogen stores refill, muscle damage repairs and HRV rebounds. A good taper is worth 2-3 % "
+                   "race performance without any new fitness.",
+        "focus": {
+            "all": ["Sleep is the main job: extra sleep 3-5 nights before the race",
+                    "Carb-load 8-10 g/kg for the last 36-48 h", "No new food, shoes or gear",
+                    "Logistics: travel, start number, race-morning breakfast tested"],
+            "run": ["Short race-pace touches to keep the legs sharp"],
+            "tri": ["Bike service and tyre check", "Pack list for three disciplines and transitions"],
+        },
+    },
+    "race": {
+        "goal": "Execute the plan.", "benefit": "All the work turns into a result.",
+        "focus": {"all": ["Start conservatively and follow the pacing plan", "Fuel early and on schedule"], "run": [], "tri": []},
+    },
+    "post-race recovery": {
+        "goal": "Recover fully before the next block.",
+        "benefit": "Muscle, tendon and immune repair. Skipping it is the most common cause of illness and injury "
+                   "after a race.",
+        "focus": {
+            "all": ["1-2 weeks easy or cross-training only", "Protein and plenty of carbs to repair tissue",
+                    "Reflect: what worked, what to change for the next goal"],
+            "run": ["Non-impact first (bike, swim) for the first days"], "tri": [],
+        },
+    },
+}
+
+
+def event_discipline(ev: dict) -> str:
+    if ev.get("sport") in ("tri", "triathlon"):
+        return "tri"
+    return "tri" if str(ev.get("distance", "")).lower() in TRI_DISTANCES else ev.get("sport") or "run"
+
+
+def _taper_days(sport: str) -> int:
+    return 21 if sport == "run" else 14
+
+
 def training_phase(days_out: int, sport: str) -> str:
-    taper_days = 21 if sport == "run" else 14
     if days_out < -14:
         return "past"
     if days_out < 0:
         return "post-race recovery"
-    if days_out <= taper_days:
+    if days_out == 0:
+        return "race"
+    if days_out <= _taper_days(sport):
         return "taper"
     weeks = days_out / 7
     if weeks <= 8:
@@ -193,22 +281,48 @@ def training_phase(days_out: int, sport: str) -> str:
     return "base"
 
 
+def phase_timeline(ev_date: date, sport: str) -> list[dict[str, str]]:
+    """Calendar dates of each preparation phase, ending with 2 weeks of recovery."""
+    bounds = [("base", None, ev_date - timedelta(weeks=16)),
+              ("build", ev_date - timedelta(weeks=16), ev_date - timedelta(weeks=8)),
+              ("race-specific / peak", ev_date - timedelta(weeks=8), ev_date - timedelta(days=_taper_days(sport))),
+              ("taper", ev_date - timedelta(days=_taper_days(sport)), ev_date),
+              ("race", ev_date, ev_date + timedelta(days=1)),
+              ("post-race recovery", ev_date + timedelta(days=1), ev_date + timedelta(days=15))]
+    return [{"phase": p, "start": s.isoformat() if s else None, "end": e.isoformat()} for p, s, e in bounds]
+
+
+def phase_guide(phase: str, sport: str) -> dict[str, Any] | None:
+    g = PHASE_GUIDE.get(phase)
+    if not g:
+        return None
+    return {"goal": g["goal"], "benefit": g["benefit"], "focus": g["focus"]["all"] + g["focus"].get(sport, [])}
+
+
 def event_status(events: list[dict], today: date) -> list[dict[str, Any]]:
     out = []
     for ev in sorted(events, key=lambda e: str(e["date"])):
         ev_date = ev["date"] if isinstance(ev["date"], date) else date.fromisoformat(str(ev["date"]))
         days_out = (ev_date - today).days
         goal_s = parse_hms(ev.get("goal_time"))
+        sport = event_discipline(ev)
+        phase = training_phase(days_out, sport)
+        timeline = phase_timeline(ev_date, sport)
+        nxt = next((p for p in timeline if p["start"] and p["start"] > today.isoformat()), None)
         info = {
             "name": ev["name"],
             "date": ev_date.isoformat(),
-            "sport": ev.get("sport"),
+            "sport": sport,
             "distance": ev.get("distance"),
             "goal_time": ev.get("goal_time"),
             "priority": ev.get("priority", "A"),
             "days_out": days_out,
             "weeks_out": round(days_out / 7, 1),
-            "phase": training_phase(days_out, ev.get("sport", "run")),
+            "phase": phase,
+            "phase_timeline": timeline,
+            "next_phase": {"phase": nxt["phase"], "start": nxt["start"],
+                           "days": (date.fromisoformat(nxt["start"]) - today).days} if nxt else None,
+            "phase_guide": phase_guide(phase, sport),
         }
         if goal_s and ev.get("distance") == "marathon":
             info["goal_pace_per_km"] = fmt_hms(goal_s / 42.195)

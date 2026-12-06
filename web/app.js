@@ -159,6 +159,7 @@ function render(data) {
   const safe = (name, fn) => { try { fn(); } catch (err) { console.error(`render ${name} failed`, err); } };
   safe("focus", () => renderFocus(coach));
   safe("races", () => renderRaces(s.events || []));
+  safe("spotlight", () => renderSpotlight(s.events || [], coach.race_outlook || [], s.today));
   safe("coach", () => renderCoach(coach));
   safe("plan", () => renderPlan(coach.plan || []));
   safe("kpis", () => renderKpis(s, daily, data));
@@ -183,6 +184,63 @@ function renderRaces(events) {
       <span class="n">${esc(e.name)}</span>
       <span class="x">${dateLabel(e.date)} · ${esc(e.phase)} ${info("phase")}${e.goal_time ? ` · goal ${esc(e.goal_time)}` : ""}${e.goal_pace_per_km ? ` (${esc(e.goal_pace_per_km)}/km)` : ""}</span>
     </div>`).join("");
+}
+
+// ------------------------------------------------------------------ event spotlight
+const PHASE_META = {
+  base: ["Base", "#2f6fdb"], build: ["Build", "#4cc2ff"], "race-specific / peak": ["Peak", "#ff8a3d"],
+  taper: ["Taper", "#f0b445"], race: ["Race", "#ff4d4d"], "post-race recovery": ["Recovery", "#2fa866"],
+};
+const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return isoDay(d); };
+const daysBetween = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 864e5);
+
+function renderSpotlight(events, outlook, todayIso) {
+  const today = todayIso || isoDay(new Date());
+  const list = events.filter((e) => e.days_out >= -14 && e.phase_timeline && (e.priority || "A") === "A");
+  const el = $("#spotlight");
+  el.hidden = !list.length;
+  const norm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  el.innerHTML = list.map((e) => {
+    const tl = e.phase_timeline;
+    // window: 8 weeks of base before the build (or 2 weeks before today, if earlier) until end of recovery
+    const buildStart = tl.find((p) => p.phase === "build").start;
+    const start = [addDays(today, -14), addDays(buildStart, -56)].sort()[0];
+    const end = tl.at(-1).end, total = daysBetween(start, end);
+    const pos = (d) => Math.max(0, Math.min(100, (daysBetween(start, d) / total) * 100));
+    const segs = tl.map((p) => {
+      const [label, col] = PHASE_META[p.phase] || [p.phase, "#56616d"];
+      const a = pos(p.start || start), b = pos(p.end), cur = p.phase === e.phase;
+      return `<div class="sp-seg${cur ? " cur" : ""}" style="left:${a}%;width:${Math.max(b - a, 0.6)}%;--c:${col}" title="${esc(label)}: ${p.start ? dateLabel(p.start) : "…"} – ${dateLabel(p.end)}"><span>${b - a > 7 ? esc(label) : ""}</span></div>`;
+    }).join("");
+    const g = e.phase_guide || {};
+    const key = norm(e.name);
+    const ai = outlook.find((o) => { const k = norm(o.event); return k && (k.includes(key.slice(0, 8)) || key.includes(k.slice(0, 8))); });
+    const aiFocus = ai?.phase_focus || [];
+    const [pl, pc] = PHASE_META[e.phase] || [e.phase, "#56616d"];
+    const nx = e.next_phase;
+    const tag = ai ? `<span class="tag ${ai.on_track === "behind" ? "bad" : ai.on_track === "too early to tell" ? "" : "good"}">${esc(ai.on_track)}</span>` : "";
+    const ul = (items) => `<ul class="sp-f">${items.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>`;
+    return `<article class="panel sp" style="--pc:${pc}">
+      <div class="sp-head">
+        <div class="sp-cd"><b>${e.days_out >= 0 ? e.days_out : "✓"}</b><span>${e.days_out >= 0 ? "days" : "done"}</span></div>
+        <div class="sp-t">
+          <div class="sp-n">${esc(e.name)} ${tag}</div>
+          <div class="small muted">${dateLabel(e.date)} · ${e.days_out >= 0 ? `${e.weeks_out} weeks` : "past"}${e.goal_time ? ` · goal <b>${esc(e.goal_time)}</b>` : ""}${e.goal_pace_per_km ? ` (${esc(e.goal_pace_per_km)}/km)` : ""}</div>
+        </div>
+        <div class="sp-ph"><span class="muted">Phase ${info("phase")}</span><b>${esc(pl)}</b>${nx ? `<span class="small muted">${esc((PHASE_META[nx.phase] || [nx.phase])[0])} in ${nx.days} d</span>` : ""}</div>
+      </div>
+      <div class="sp-bar">${segs}<i class="sp-now" style="left:${pos(today)}%" title="Today"></i></div>
+      <div class="sp-x"><span>${dateLabel(start)}</span><span class="sp-tl" style="left:${pos(today)}%">▲ today</span><span>${dateLabel(end)}</span></div>
+      <div class="sp-body">
+        <div><div class="ph">Why this phase ${src("script", { mini: true })}</div>
+          <div class="sp-goal">${esc(g.goal || "")}</div><div class="small">${esc(g.benefit || "")}</div></div>
+        <div><div class="ph">Focus beyond pace &amp; HR ${src(aiFocus.length ? "ai" : "script", { mini: true })}</div>
+          ${ul(aiFocus.length ? aiFocus : g.focus || [])}
+          ${aiFocus.length && g.focus?.length ? `<details class="sp-more"><summary>General ${esc(pl.toLowerCase())}-phase checklist ${src("script", { mini: true })}</summary>${ul(g.focus)}</details>` : ""}
+        </div>
+      </div>
+    </article>`;
+  }).join("");
 }
 
 function workoutMeta(w) {

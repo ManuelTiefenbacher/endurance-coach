@@ -68,6 +68,9 @@ that never reaches the browser.
   hour of day, bedtime regularity and HRV after hard days are computed by the script; the AI explains
   them and suggests fixes. Hourly stress and bedtime are collected from Garmin from this version on
   (run the workflow once with `days: 56` to backfill).
+- **Event spotlight** for each A race: countdown, a phase timeline (base → build → peak → taper →
+  recovery, computed from the race date) with today marked, why the current phase matters, and what to
+  focus on besides pace and HR (personalised by the AI, with the general checklist from the script).
 - **Today** shows the prescribed session plus an **alternative** in the other main sport (ride instead
   of run, run instead of ride) with a similar stimulus.
 - **Charts** label the latest value of every line and the total of each stacked bar; the Race outlook
