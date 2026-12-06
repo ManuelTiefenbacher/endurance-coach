@@ -150,6 +150,29 @@ def test_ai_coach_gemini(monkeypatch):
     assert "additionalProperties" not in json.dumps(captured["response_format"]["schema"])
 
 
+def test_ai_coach_retries_transient_errors(monkeypatch):
+    from coach import ai
+
+    calls = []
+
+    def flaky(model, msg):
+        calls.append(model)
+        if len(calls) < 3:
+            raise RuntimeError("503 model is currently experiencing high demand")
+        return '{"headline": "ok"}'
+
+    monkeypatch.setattr(ai, "_ask_gemini", flaky)
+    monkeypatch.setattr(ai.time, "sleep", lambda s: None)
+    assert ai.ai_coach({"today": "x", "weekday": "y"}, {}, "gemini")["headline"] == "ok" and len(calls) == 3
+
+    monkeypatch.setattr(ai, "_ask_gemini", lambda m, u: (_ for _ in ()).throw(ValueError("bad schema")))
+    try:
+        ai.ai_coach({"today": "x", "weekday": "y"}, {}, "gemini")
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+
+
 def test_select_provider(monkeypatch):
     from coach import ai
 

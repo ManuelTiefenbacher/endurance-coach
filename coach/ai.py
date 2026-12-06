@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from datetime import date, timedelta
 from typing import Any
 
@@ -150,6 +151,17 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
 
 DEFAULT_MODELS = {"gemini": "gemini-4-hydrogen", "anthropic": "claude-sonnet-5-5"}
 API_KEY_ENV = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+AI_ATTEMPTS = 4
+AI_RETRY_WAIT_S = 90
+
+
+def _is_transient(exc: Exception) -> bool:
+    """Overload / rate-limit / server errors worth retrying (free tiers hit these often)."""
+    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+    if status in (429, 500, 502, 503, 504, 529):
+        return True
+    text = f"{type(exc).__name__} {exc}".lower()
+    return any(s in text for s in ("high demand", "overloaded", "unavailable", "servererror", "rate limit", "timeout"))
 
 
 def select_provider(config: dict[str, Any]) -> str | None:
@@ -209,7 +221,16 @@ def ai_coach(context: dict[str, Any], config: dict[str, Any], provider: str) -> 
         f"says otherwise. Include health tips (sleep, nutrition, recovery, stress) tailored to the data, warnings "
         f"if any, and an outlook for each upcoming event. Language: {language}."
     )
-    text = (_ask_gemini if provider == "gemini" else _ask_anthropic)(model, user_msg)
+    ask = _ask_gemini if provider == "gemini" else _ask_anthropic
+    for attempt in range(1, AI_ATTEMPTS + 1):
+        try:
+            text = ask(model, user_msg)
+            break
+        except Exception as exc:  # noqa: BLE001
+            if attempt == AI_ATTEMPTS or not _is_transient(exc):
+                raise
+            log.warning("AI attempt %d failed (%s), retrying in %ds", attempt, exc, AI_RETRY_WAIT_S)
+            time.sleep(AI_RETRY_WAIT_S)
     result = json.loads(text)
     result["source"] = model
     return result
