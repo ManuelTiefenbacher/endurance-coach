@@ -94,6 +94,42 @@ def test_extract_daily_from_garmin_shapes():
     assert extract_daily() == {}
 
 
+def test_extract_daily_stress_by_hour_and_bedtime():
+    # 1 h GMT -> local offset; samples at 08:00 and 08:03 GMT = 09 h local; negative values are activity/no data
+    base = 1_765_000_800_000 - (1_765_000_800_000 % 86_400_000) + 8 * 3_600_000
+    stress = {"startTimestampGMT": "2026-12-05T23:00:00.0", "startTimestampLocal": "2026-12-06T00:00:00.0",
+              "stressValuesArray": [[base, 40], [base + 180_000, 60], [base + 3_600_000, -1]]}
+    bed_ms = 1_765_000_800_000 - (1_765_000_800_000 % 86_400_000) + 22 * 3_600_000 + 45 * 60_000
+    rec = extract_daily(stress=stress, sleep={"dailySleepDTO": {"sleepTimeSeconds": 25000, "sleepStartTimestampLocal": bed_ms}})
+    assert rec["stress_hourly"][9] == 50 and rec["stress_hourly"][10] is None
+    assert rec["sleep_start"] == "22:45"
+
+
+def test_detect_patterns_weekday_and_time_of_day():
+    today = date(2026, 12, 7)  # Monday
+    daily = {}
+    for i in range(1, 57):
+        d = today - metrics.timedelta(days=i)
+        hourly = [None] * 7 + [20] * 17
+        hourly[15] = hourly[16] = 60
+        daily[d.isoformat()] = {"sleep_h": 6.0 if d.weekday() == 0 else 7.5, "hrv": 60, "stress_hourly": hourly}
+    p = metrics.detect_patterns(daily, {}, today)
+    text = " ".join(f["finding"] for f in p["findings"])
+    assert "nights before Mon" in text and "15-17 h" in text
+    assert p["weekday"]["sleep_h"][0] == 6.0 and p["stress_by_hour"][15] == 60
+
+
+def test_fallback_coach_has_focus_and_patterns():
+    from coach import ai, demo
+    from coach.pipeline import load_config
+
+    today = date(2026, 12, 6)
+    summary = metrics.build_summary(demo.generate(today=today), load_config(), today)
+    fb = ai.fallback_coach(summary, today, "test")
+    assert fb["today_focus"]["title"] and fb["today_focus"]["actions"]
+    assert fb["patterns"] == summary["patterns"]["findings"] and fb["patterns"]
+
+
 def test_ai_coach_parses_structured_response(monkeypatch):
     import json
     import sys

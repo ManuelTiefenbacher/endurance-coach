@@ -35,6 +35,17 @@ COACH_SCHEMA = {
     "type": "object",
     "properties": {
         "headline": {"type": "string", "description": "One-sentence summary of today's situation"},
+        "today_focus": {
+            "type": "object",
+            "description": "The single most important thing today for long-term performance and feeling better in the next days",
+            "properties": {
+                "title": {"type": "string", "description": "Short imperative, max ~8 words"},
+                "why": {"type": "string", "description": "One sentence linking it to the data"},
+                "actions": {"type": "array", "items": {"type": "string"}, "description": "2-4 concrete steps for today"},
+            },
+            "required": ["title", "why", "actions"],
+            "additionalProperties": False,
+        },
         "readiness": {
             "type": "object",
             "properties": {
@@ -64,6 +75,20 @@ COACH_SCHEMA = {
             },
         },
         "warnings": {"type": "array", "items": {"type": "string"}},
+        "patterns": {
+            "type": "array",
+            "description": "Recurring patterns found in the data (weekday, time of day, after hard sessions)",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "area": {"type": "string", "enum": ["sleep", "stress", "recovery", "training", "lifestyle"]},
+                    "finding": {"type": "string", "description": "The pattern with numbers and sample size"},
+                    "suggestion": {"type": "string", "description": "Likely cause and a concrete fix"},
+                },
+                "required": ["area", "finding", "suggestion"],
+                "additionalProperties": False,
+            },
+        },
         "race_outlook": {
             "type": "array",
             "items": {
@@ -79,7 +104,8 @@ COACH_SCHEMA = {
             },
         },
     },
-    "required": ["headline", "readiness", "today", "plan", "weekly_focus", "health_tips", "warnings", "race_outlook"],
+    "required": ["headline", "today_focus", "readiness", "today", "plan", "weekly_focus", "health_tips", "warnings",
+                 "patterns", "race_outlook"],
     "additionalProperties": False,
 }
 
@@ -97,6 +123,11 @@ high ATL/CTL ratio, negative TSB below about -25, or a subjective note of illnes
 - Give concrete, executable workouts: warm-up, main set, cool-down with pace (min/km), HR (bpm) and/or power targets \
 derived from the athlete data (max/rest HR, LTHR, FTP, goal paces). Respect availability, rest day and constraints.
 - Be honest about whether goals look realistic given current fitness and race predictions.
+- today_focus: pick the ONE lever with the biggest payoff today for long-term performance and for feeling better \
+over the next days (e.g. nailing the key session, an early night, fuelling, a true rest day, stress relief). Be specific.
+- patterns: use the computed pattern statistics (weekday averages where sleep values belong to the night before \
+that weekday, stress by hour of day, bedtime, HRV after hard days) plus the daily data to describe recurring patterns \
+with numbers and sample size, the likely cause and a concrete fix. Only report what the data supports.
 - You are not a doctor: for chest pain, dizziness, persistent pain or illness symptoms, advise seeing a physician.
 - Keep text concise and practical. Write in the requested language."""
 
@@ -139,6 +170,7 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
         "fitness_last_14d": summary["fitness"]["series"][-14:],
         "weekly_volume_last_8w": summary["weekly_volume"][-8:],
         "recovery_trends": summary["recovery"],
+        "patterns_last_8w": summary.get("patterns"),
         "heuristic_readiness": summary["readiness_heuristic"],
         "vo2max": summary["latest_vo2max"],
         "garmin_race_predictions": {k.replace("_s", ""): fmt_hms(v) for k, v in preds.items() if k.endswith("_s")},
@@ -224,10 +256,11 @@ def ai_coach(context: dict[str, Any], config: dict[str, Any], provider: str) -> 
     language = coach_cfg.get("language", "English")
     user_msg = (
         f"Here is my current data as JSON:\n\n{json.dumps(context, ensure_ascii=False, default=str)}\n\n"
-        f"Assess my readiness, prescribe today's session ({context['today']}, {context['weekday']}) and a plan "
+        f"Assess my readiness, name the single most important focus for today, prescribe today's session "
+        f"({context['today']}, {context['weekday']}) and a plan "
         f"for the next {plan_days} days starting tomorrow. Keep it consistent with yesterday's plan unless the data "
-        f"says otherwise. Include health tips (sleep, nutrition, recovery, stress) tailored to the data, warnings "
-        f"if any, and an outlook for each upcoming event. Language: {language}."
+        f"says otherwise. Include recurring patterns you detect, health tips (sleep, nutrition, recovery, stress) "
+        f"tailored to the data, warnings if any, and an outlook for each upcoming event. Language: {language}."
     )
     ask = _ask_gemini if provider == "gemini" else _ask_anthropic
     models = model_chain(config, provider)
@@ -275,14 +308,26 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
         today_w = _rest_or("run", "Easy aerobic run", 40, "easy", f"40 min easy, HR {z2}.", "Maintain aerobic stimulus with low stress.", today)
     else:
         today_w = _rest_or("run", "Aerobic run + strides", 55, "easy", f"45 min HR {z2}, then 6x20 s strides, 5 min cool-down.", "Aerobic base and economy.", today)
+    if status == "red":
+        focus = {"title": "Recover: rest and sleep 8+ h tonight", "why": "; ".join(flags) or f"Readiness only {score}.",
+                 "actions": ["Skip hard training today", "Eat enough carbs and protein", "Lights out 30 min earlier"]}
+    elif status == "amber":
+        focus = {"title": "Keep it easy and bank sleep", "why": "; ".join(flags) or f"Readiness {score} is moderate.",
+                 "actions": [f"Stay in zone 2 ({z2})", "No intensity today", "Aim for 8 h in bed"]}
+    else:
+        focus = {"title": "Execute today's session as planned", "why": f"Readiness {score} with no negative recovery signals.",
+                 "actions": [f"{today_w['title']} at {z2}", "Refuel within 30 min after training", "Consistent bedtime"]}
+    patterns = (summary.get("patterns") or {}).get("findings") or []
     return {
         "headline": f"Rule-based guidance (AI unavailable: {reason})",
+        "today_focus": focus,
         "readiness": {"score": score, "status": status, "summary": "; ".join(flags) or "No negative recovery signals detected."},
         "today": today_w,
         "plan": [],
         "weekly_focus": f"Focus event: {(summary.get('focus_event') or {}).get('name', 'n/a')} - phase {(summary.get('focus_event') or {}).get('phase', 'n/a')}.",
         "health_tips": [{"category": "sleep", "tip": "Aim for 7.5-9 h of sleep; consistent bed and wake times."}],
         "warnings": flags,
+        "patterns": patterns,
         "race_outlook": [],
         "source": "fallback",
     }

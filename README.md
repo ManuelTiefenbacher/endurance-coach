@@ -62,6 +62,17 @@ that never reaches the browser.
 ## Daily use
 
 - The dashboard updates every morning automatically.
+- **Today's #1 priority** at the top: the single lever with the biggest payoff today for long-term
+  performance and feeling better over the next days.
+- **Patterns**: weekday averages (sleep values belong to the night *before* that weekday), stress by
+  hour of day, bedtime regularity and HRV after hard days are computed by the script; the AI explains
+  them and suggests fixes. Hourly stress and bedtime are collected from Garmin from this version on
+  (run the workflow once with `days: 56` to backfill).
+- **Training calendar**: the last 10 weeks with load per day, weekly totals and planned sessions.
+- **Source badges** on every panel: `GARMIN` = measured/estimated by Garmin (only averaged or summed),
+  `AI` = written by the AI coach, `SCRIPT` = calculated by formulas/rules in this repo (also shown
+  instead of `AI` when the rule-based fallback ran). KPI tiles use the letters G / S; hover the
+  sparklines for exact daily values, with min/max at the right and the average (Ø, dashed line) at the left.
 - **Tell the coach how you feel**: click *✍️ Log how I feel* on the dashboard (or use the GitHub mobile
   app) → *Run workflow* → enter a note such as "slept badly, left calf tight". The note is stored and the
   plan is regenerated.

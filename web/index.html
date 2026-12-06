@@ -25,16 +25,19 @@
     <header class="topbar">
       <div class="brand">Endurance<b>Coach</b></div>
       <div id="races" class="races"></div>
+      <div id="legend" class="legend"></div>
       <div class="meta"><span id="updated"></span></div>
       <a id="log-feeling" class="btn" target="_blank" rel="noopener">Log feeling / sync</a>
       <button id="lock-btn" class="btn ghost" type="button" title="Lock">🔒</button>
     </header>
 
+    <section id="focus" class="focus-bar" hidden></section>
+
     <section class="row r-top">
       <article class="panel" id="coach-card"></article>
       <article class="panel" id="today-card"></article>
       <article class="panel">
-        <h2>Next days</h2>
+        <h2>Next days <b data-src="ai"></b></h2>
         <div id="plan" class="plan"></div>
       </article>
     </section>
@@ -42,22 +45,27 @@
     <section id="kpis" class="kpis"></section>
 
     <section class="row r-charts">
-      <article class="panel"><h2>Fitness · Fatigue · Form <i data-term="pmc"></i> <span class="hint">120 d · load ≈ TSS</span> <i data-term="tss"></i></h2><div class="chart"><canvas id="chart-fitness"></canvas></div></article>
-      <article class="panel"><h2>Weekly volume <i data-term="phase"></i> <span class="hint">hours</span></h2><div class="chart"><canvas id="chart-volume"></canvas></div></article>
-      <article class="panel"><h2>HRV <i data-term="hrvScience"></i> · Resting HR <i data-term="rhr"></i> <span class="hint">60 d</span></h2><div class="chart"><canvas id="chart-hrv"></canvas></div></article>
-      <article class="panel"><h2>Sleep <i data-term="sleepStages"></i> <span class="hint">30 d</span></h2><div class="chart"><canvas id="chart-sleep"></canvas></div></article>
+      <article class="panel"><h2>Fitness · Fatigue · Form <i data-term="pmc"></i> <span class="hint">120 d · load ≈ TSS</span> <i data-term="tss"></i> <b data-src="script"></b></h2><div class="chart"><canvas id="chart-fitness"></canvas></div></article>
+      <article class="panel"><h2>Weekly volume <i data-term="phase"></i> <span class="hint">hours</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-volume"></canvas></div></article>
+      <article class="panel"><h2>HRV <i data-term="hrvScience"></i> · Resting HR <i data-term="rhr"></i> <span class="hint">60 d</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-hrv"></canvas></div></article>
+      <article class="panel"><h2>Sleep <i data-term="sleepStages"></i> <span class="hint">30 d</span> <b data-src="garmin"></b></h2><div class="chart"><canvas id="chart-sleep"></canvas></div></article>
+    </section>
+
+    <section class="row r-insights">
+      <article class="panel"><h2>Training calendar <span class="hint">10 weeks · shade &amp; number = load · dashed = planned</span> <b data-src="garmin"></b></h2><div id="calendar" class="cal"></div></article>
+      <article class="panel"><h2>Patterns <span class="hint">sleep, stress &amp; recovery</span></h2><div id="patterns"></div></article>
     </section>
 
     <section class="row r-bottom">
       <article class="panel">
-        <h2>Activities <span class="hint" id="act-count"></span></h2>
+        <h2>Activities <span class="hint" id="act-count"></span> <b data-src="garmin"></b></h2>
         <div class="table-wrap"><table id="activities"></table></div>
       </article>
       <div class="stack">
-        <article class="panel"><h2>Race outlook</h2><div id="outlook"></div></article>
-        <article class="panel"><h2>Health &amp; recovery</h2><ul id="tips" class="tips"></ul></article>
+        <article class="panel"><h2>Race outlook <b data-src="ai"></b></h2><div id="outlook"></div></article>
+        <article class="panel"><h2>Health &amp; recovery <b data-src="ai"></b></h2><ul id="tips" class="tips"></ul></article>
         <article class="panel">
-          <h2>Coach history <select id="history-select"></select></h2>
+          <h2>Coach history <select id="history-select"></select> <b data-src="ai"></b></h2>
           <div id="history"></div>
         </article>
       </div>

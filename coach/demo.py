@@ -27,11 +27,18 @@ def generate(days: int = 150, today: date | None = None, seed: int = 7) -> dict[
         d = today - timedelta(days=i)
         progress = 1 - i / days
         fatigue = 6 * math.sin(i / 5)
+        wd = d.weekday()
+        bed = 22 * 60 + 40 + rnd.randint(-25, 25) + (80 if wd in (5, 6) else 0)  # late nights before Sat/Sun
+        hourly = [None if h < 6 else max(5, round(18 + (30 if 9 <= h <= 11 or 14 <= h <= 16 else 0)
+                                                  + (12 if wd < 5 and h >= 20 else 0) + rnd.uniform(-8, 8)))
+                  for h in range(24)]
         daily[d.isoformat()] = {
             "rhr": round(52 - 4 * progress + fatigue / 3 + rnd.uniform(-1.5, 1.5)),
             "hrv": round(58 + 8 * progress - fatigue + rnd.uniform(-4, 4)),
             "hrv_status": "BALANCED",
-            "sleep_h": round(rnd.uniform(6.2, 8.6), 2),
+            "sleep_h": round(rnd.uniform(6.2, 8.6) - (1.0 if wd == 0 else 0), 2),
+            "sleep_start": f"{(bed // 60) % 24:02d}:{bed % 60:02d}",
+            "stress_hourly": hourly,
             "sleep_deep_h": round(rnd.uniform(1.0, 1.8), 2),
             "sleep_rem_h": round(rnd.uniform(1.2, 2.0), 2),
             "sleep_score": rnd.randint(62, 92),

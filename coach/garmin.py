@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
 from .metrics import classify_sport
@@ -48,6 +48,39 @@ def _drop_none(d: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in d.items() if v is not None}
 
 
+def _local_hhmm(ms: Any) -> str | None:
+    """Garmin '...TimestampLocal' values are epoch-ms shifted to local wall time."""
+    if not isinstance(ms, (int, float)):
+        return None
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%H:%M")
+
+
+def _parse_ts(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value)[:19])
+    except (TypeError, ValueError):
+        return None
+
+
+def stress_by_hour(stress: Any) -> list[int | None] | None:
+    """Average stress (0-100) per local hour of day from Garmin's ~3-minute samples."""
+    samples = dig(stress, "stressValuesArray")
+    if not isinstance(samples, list) or not samples:
+        return None
+    gmt, local = _parse_ts(dig(stress, "startTimestampGMT")), _parse_ts(dig(stress, "startTimestampLocal"))
+    offset_ms = (local - gmt).total_seconds() * 1000 if gmt and local else 0
+    buckets: list[list[int]] = [[] for _ in range(24)]
+    for sample in samples:
+        if not (isinstance(sample, list) and len(sample) >= 2 and isinstance(sample[0], (int, float))):
+            continue
+        value = sample[1]
+        if isinstance(value, (int, float)) and value >= 0:  # negative = activity / no data
+            hour = datetime.fromtimestamp((sample[0] + offset_ms) / 1000, tz=timezone.utc).hour
+            buckets[hour].append(value)
+    hourly = [round(sum(b) / len(b)) if b else None for b in buckets]
+    return hourly if any(v is not None for v in hourly) else None
+
+
 # ---------------------------------------------------------------- extraction
 
 
@@ -57,8 +90,9 @@ def extract_daily(
     hrv: Any = None,
     readiness: Any = None,
     training_status: Any = None,
+    stress: Any = None,
 ) -> dict[str, Any]:
-    rec: dict[str, Any] = {}
+    rec: dict[str, Any] = {"stress_hourly": stress_by_hour(stress)}
 
     if isinstance(stats, dict):
         rec.update(
@@ -89,6 +123,8 @@ def extract_daily(
             sleep_awake_h=_round((dto.get("awakeSleepSeconds") or 0) / 3600, 2),
             sleep_score=dig(dto, "sleepScores", "overall", "value"),
             sleep_stress=_round(dto.get("avgSleepStress")),
+            sleep_start=_local_hhmm(dto.get("sleepStartTimestampLocal")),
+            sleep_end=_local_hhmm(dto.get("sleepEndTimestampLocal")),
         )
         if rec.get("rhr") is None:
             rec["rhr"] = dig(sleep, "restingHeartRate")
@@ -267,6 +303,7 @@ def sync(client, store: dict[str, Any], days: int, today: date, pause: float = 0
             hrv=_safe(client.get_hrv_data, day),
             readiness=_safe(client.get_training_readiness, day),
             training_status=_safe(client.get_training_status, day),
+            stress=_safe(client.get_stress_data, day),
         )
         if rec:
             daily[day] = {**daily.get(day, {}), **rec}
