@@ -184,7 +184,9 @@ def _ask_anthropic(model: str, user_msg: str) -> str:
 def _ask_gemini(model: str, user_msg: str) -> str:
     from google import genai
 
-    interaction = genai.Client(api_key=os.environ["GEMINI_API_KEY"]).interactions.create(
+    # Keep a reference: the client closes its HTTP session when garbage-collected.
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    interaction = client.interactions.create(
         model=model,
         system_instruction=SYSTEM_PROMPT,
         input=user_msg,
