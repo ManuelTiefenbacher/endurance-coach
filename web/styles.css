@@ -214,3 +214,10 @@ td.pgood { background: rgba(62, 207, 122, .14); color: #a5ecc3; }
 .ot-cells i { display: block; }
 .ot-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: .68rem; color: var(--muted); margin-top: 2px; }
 .ot-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 3px; }
+
+/* ---------- today alternative ---------- */
+.alt { margin-top: 8px; padding-top: 7px; border-top: 1px dashed #26313d; }
+.alt summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: .82rem; }
+.alt summary::-webkit-details-marker { display: none; }
+.alt summary::before { content: "⇄"; color: #7d8a98; }
+.alt .w-struct { margin-top: 5px; }

@@ -68,6 +68,10 @@ that never reaches the browser.
   hour of day, bedtime regularity and HRV after hard days are computed by the script; the AI explains
   them and suggests fixes. Hourly stress and bedtime are collected from Garmin from this version on
   (run the workflow once with `days: 56` to backfill).
+- **Today** shows the prescribed session plus an **alternative** in the other main sport (ride instead
+  of run, run instead of ride) with a similar stimulus.
+- **Charts** label the latest value of every line and the total of each stacked bar; the Race outlook
+  panel always shows Garmin's predicted marathon/half times over the last 120 days against your goal.
 - **Training calendar**: the last 10 weeks with load per day, weekly totals and planned sessions.
 - **Source badges** on every panel: `GARMIN` = measured/estimated by Garmin (only averaged or summed),
   `AI` = written by the AI coach, `SCRIPT` = calculated by formulas/rules in this repo (also shown

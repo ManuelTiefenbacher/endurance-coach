@@ -57,6 +57,11 @@ COACH_SCHEMA = {
             "additionalProperties": False,
         },
         "today": WORKOUT_SCHEMA,
+        "today_alternative": {
+            **WORKOUT_SCHEMA,
+            "description": "Alternative for today in the other main sport (bike if today is a run, run if today is a ride; "
+                           "for swim/strength/rest the most sensible run or bike option) with a similar training stimulus",
+        },
         "plan": {"type": "array", "items": WORKOUT_SCHEMA, "description": "Upcoming days starting tomorrow"},
         "weekly_focus": {"type": "string"},
         "health_tips": {
@@ -104,8 +109,8 @@ COACH_SCHEMA = {
             },
         },
     },
-    "required": ["headline", "today_focus", "readiness", "today", "plan", "weekly_focus", "health_tips", "warnings",
-                 "patterns", "race_outlook"],
+    "required": ["headline", "today_focus", "readiness", "today", "today_alternative", "plan", "weekly_focus", "health_tips",
+                 "warnings", "patterns", "race_outlook"],
     "additionalProperties": False,
 }
 
@@ -123,6 +128,8 @@ high ATL/CTL ratio, negative TSB below about -25, or a subjective note of illnes
 - Give concrete, executable workouts: warm-up, main set, cool-down with pace (min/km), HR (bpm) and/or power targets \
 derived from the athlete data (max/rest HR, LTHR, FTP, goal paces). Respect availability, rest day and constraints.
 - Be honest about whether goals look realistic given current fitness and race predictions.
+- today_alternative: an equivalent option for today in the other main sport (ride instead of run, run instead of \
+ride; swap impact for non-impact when legs are sore) with comparable duration/intensity and its own HR/power/pace targets.
 - today_focus: pick the ONE lever with the biggest payoff today for long-term performance and for feeling better \
 over the next days (e.g. nailing the key session, an early night, fuelling, a true rest day, stress relief). Be specific.
 - patterns: use the computed pattern statistics (weekday averages where sleep values belong to the night before \
@@ -257,7 +264,8 @@ def ai_coach(context: dict[str, Any], config: dict[str, Any], provider: str) -> 
     user_msg = (
         f"Here is my current data as JSON:\n\n{json.dumps(context, ensure_ascii=False, default=str)}\n\n"
         f"Assess my readiness, name the single most important focus for today, prescribe today's session "
-        f"({context['today']}, {context['weekday']}) and a plan "
+        f"({context['today']}, {context['weekday']}) plus an alternative in the other sport (ride if run, run if ride), "
+        f"and a plan "
         f"for the next {plan_days} days starting tomorrow. Keep it consistent with yesterday's plan unless the data "
         f"says otherwise. Include recurring patterns you detect, health tips (sleep, nutrition, recovery, stress) "
         f"tailored to the data, warnings if any, and an outlook for each upcoming event. Language: {language}."
@@ -318,11 +326,21 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
         focus = {"title": "Execute today's session as planned", "why": f"Readiness {score} with no negative recovery signals.",
                  "actions": [f"{today_w['title']} at {z2}", "Refuel within 30 min after training", "Consistent bedtime"]}
     patterns = (summary.get("patterns") or {}).get("findings") or []
+    if today_w["sport"] == "run":
+        alt = _rest_or("bike", "Endurance ride (instead of the run)", round(today_w["duration_min"] * 1.4), today_w["intensity"],
+                       f"{round(today_w['duration_min'] * 1.4)} min steady spin at HR {z2}, cadence 85-95.",
+                       "Same aerobic stimulus without running impact.", today)
+    elif today_w["sport"] == "rest":
+        alt = _rest_or("bike", "Recovery spin", 30, "recovery", "30 min very easy spin, HR below zone 2.", "Promote blood flow if you feel like moving.", today)
+    else:
+        alt = _rest_or("run", "Easy run (instead of the ride)", max(30, round(today_w["duration_min"] * 0.7)), "easy",
+                       f"{max(30, round(today_w['duration_min'] * 0.7))} min easy at HR {z2}.", "Aerobic stimulus in less time.", today)
     return {
         "headline": f"Rule-based guidance (AI unavailable: {reason})",
         "today_focus": focus,
         "readiness": {"score": score, "status": status, "summary": "; ".join(flags) or "No negative recovery signals detected."},
         "today": today_w,
+        "today_alternative": alt,
         "plan": [],
         "weekly_focus": f"Focus event: {(summary.get('focus_event') or {}).get('name', 'n/a')} - phase {(summary.get('focus_event') or {}).get('phase', 'n/a')}.",
         "health_tips": [{"category": "sleep", "tip": "Aim for 7.5-9 h of sleep; consistent bed and wake times."}],

@@ -145,7 +145,10 @@ def test_fallback_coach_has_focus_and_patterns():
     fb = ai.fallback_coach(summary, today, "test")
     assert fb["today_focus"]["title"] and fb["today_focus"]["actions"]
     assert fb["patterns"] == summary["patterns"]["findings"] and fb["patterns"]
-
+    alt = fb["today_alternative"]
+    assert alt["date"] == fb["today"]["date"] and alt["duration_min"] > 0
+    assert alt["sport"] == ("bike" if fb["today"]["sport"] in ("run", "rest") else "run")
+    assert set(ai.WORKOUT_SCHEMA["required"]) <= set(alt)
 
 def test_ai_coach_parses_structured_response(monkeypatch):
     import json

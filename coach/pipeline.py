@@ -18,6 +18,7 @@ Environment:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import os
 import shutil
@@ -117,6 +118,13 @@ def build_site(site_dir: Path, store_path: Path) -> None:
     for item in site_dir.iterdir():  # clear contents (removing the dir itself fails under OneDrive)
         shutil.rmtree(item) if item.is_dir() else item.unlink()
     shutil.copytree(WEB_DIR, site_dir, dirs_exist_ok=True)
+    # Cache-bust assets so browsers never pair new HTML with a stale app.js/styles.css.
+    index = site_dir / "index.html"
+    html = index.read_text(encoding="utf-8")
+    for asset in ("app.js", "styles.css"):
+        digest = hashlib.sha256((site_dir / asset).read_bytes()).hexdigest()[:10]
+        html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
+    index.write_text(html, encoding="utf-8")
     shutil.copy2(store_path, site_dir / "store.enc")
     (site_dir / ".nojekyll").write_text("")
 
