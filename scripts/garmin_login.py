@@ -1,38 +1,64 @@
-"""One-time local Garmin login (supports MFA). Prints tokens to store as GitHub secrets.
+"""One-time local Garmin login (supports MFA) that stores the tokens as GitHub secrets.
 
-    python scripts/garmin_login.py
+    python scripts/garmin_login.py            # sets secrets via the GitHub CLI (gh)
+    python scripts/garmin_login.py --print    # prints them instead (to paste manually)
 
-Then add the printed values as repository secrets GARMIN_TOKENS and GARMIN_TOKEN_KEY.
-The workflow refreshes and re-encrypts the tokens itself afterwards, so you only do this
-again if the refresh token expires or you change your Garmin password.
+Sets repository secrets GARMIN_TOKENS and GARMIN_TOKEN_KEY. The workflow refreshes and
+re-encrypts the tokens itself afterwards, so you only repeat this if the refresh token
+expires or you change your Garmin password.
 """
 
 from __future__ import annotations
 
 import getpass
+import os
 import secrets
+import shutil
+import subprocess
 import sys
+from pathlib import Path
 
 from garminconnect import Garmin
 
 
+def find_gh() -> str | None:
+    found = shutil.which("gh")
+    if found:
+        return found
+    winget = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
+    return next((str(p) for p in winget.glob("GitHub.cli_*/bin/gh.exe")), None)
+
+
+def set_secret(gh: str, name: str, value: str) -> None:
+    subprocess.run([gh, "secret", "set", name], input=value, text=True, check=True,
+                   cwd=Path(__file__).resolve().parent.parent)
+    print(f"  [ok] secret {name} set")
+
+
 def main() -> int:
+    print_only = "--print" in sys.argv
+    gh = None if print_only else find_gh()
+    if not print_only and not gh:
+        print("GitHub CLI not found - rerun with --print to copy the secrets manually.")
+        return 1
+
     email = input("Garmin email: ").strip()
-    password = getpass.getpass("Garmin password: ")
+    password = getpass.getpass("Garmin password (hidden): ")
     client = Garmin(email, password, prompt_mfa=lambda: input("MFA code (if prompted): ").strip())
     client.login()
-    print(f"\nLogged in as: {client.get_full_name()}\n")
-    tokens = client.client.dumps()
+    print(f"\nLogged in to Garmin as: {client.get_full_name()}")
 
-    print("=" * 70)
-    print("Secret GARMIN_TOKENS (keep private!):\n")
-    print(tokens)
-    print("\nSecret GARMIN_TOKEN_KEY (random, generated now):\n")
-    print(secrets.token_urlsafe(32))
-    print("=" * 70)
-    print("With the GitHub CLI you can set them directly, e.g.:")
-    print('  gh secret set GARMIN_TOKENS  --body \'<tokens json>\'')
-    print('  gh secret set GARMIN_TOKEN_KEY --body \'<key>\'')
+    tokens = client.client.dumps()
+    token_key = secrets.token_urlsafe(32)
+
+    if print_only:
+        print("\nGARMIN_TOKENS (keep private!):\n" + tokens)
+        print("\nGARMIN_TOKEN_KEY:\n" + token_key)
+    else:
+        print("Storing secrets in GitHub...")
+        set_secret(gh, "GARMIN_TOKENS", tokens)
+        set_secret(gh, "GARMIN_TOKEN_KEY", token_key)
+        print("Done - nothing was written to disk.")
     return 0
 
 

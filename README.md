@@ -31,18 +31,21 @@ that never reaches the browser.
    git remote add origin https://github.com/<you>/endurance-coach.git
    git push -u origin main
    ```
-2. **Get Garmin tokens locally** (handles MFA; your password is never stored):
+2. **Store Garmin tokens as secrets** (handles MFA; needs the GitHub CLI `gh`, logged in; your password is never stored):
    ```powershell
    python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt
-   .\.venv\Scripts\python scripts\garmin_login.py
+   .\.venv\Scripts\python scripts\garmin_login.py      # sets GARMIN_TOKENS + GARMIN_TOKEN_KEY
+   gh secret set DASHBOARD_PASSWORD                     # prompts with hidden input
+   gh secret set ANTHROPIC_API_KEY
    ```
-3. **Add repository secrets** (Settings → Secrets and variables → Actions):
+   Without `gh`, use `garmin_login.py --print` and add the secrets in the web UI.
+3. **Repository secrets** (Settings → Secrets and variables → Actions):
 
    | Secret | Value |
    |---|---|
    | `DASHBOARD_PASSWORD` | A strong passphrase (it protects your health data, use 5+ random words) |
-   | `GARMIN_TOKENS` | Token JSON printed by `garmin_login.py` |
-   | `GARMIN_TOKEN_KEY` | Random key printed by `garmin_login.py` |
+   | `GARMIN_TOKENS` | Set by `garmin_login.py` |
+   | `GARMIN_TOKEN_KEY` | Set by `garmin_login.py` |
    | `ANTHROPIC_API_KEY` | From console.anthropic.com |
    | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | *Optional* fallback, only works without MFA |
 
