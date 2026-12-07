@@ -333,3 +333,45 @@ def test_chat_answer_is_stored_and_plan_unchanged(monkeypatch):
     monkeypatch.setattr(ai, "ai_chat", lambda *a: (_ for _ in ()).throw(RuntimeError("429 quota")))
     entry = pipeline.answer_chat(store, {}, date(2026, 5, 4), {"q": "again", "id": "c2"}, use_ai=True)
     assert entry["a"] is None and "quota" in entry["error"] and len(store["chat"]) == 2
+
+
+def test_garmin_workout_from_structure():
+    from coach.garmin_workout import build_workout
+
+    w = build_workout({"sport": "run", "intensity": "threshold", "duration_min": 65, "title": "Threshold",
+                       "structure": "15 min warm-up\n5x6 min @ 4:15-4:20/km, 2 min jog\n10 min cool-down"})
+    steps = w["workoutSegments"][0]["workoutSteps"]
+    assert w["sportType"]["sportTypeKey"] == "running"
+    assert [s["stepType"]["stepTypeKey"] for s in steps] == ["warmup", "repeat", "cooldown"]
+    work, rec = steps[1]["workoutSteps"]
+    assert steps[1]["numberOfIterations"] == 5 and work["endConditionValue"] == 360 and rec["endConditionValue"] == 120
+    assert work["targetType"]["workoutTargetTypeKey"] == "pace.zone" and work["targetValueOne"] < work["targetValueTwo"]
+    easy = build_workout({"sport": "bike", "intensity": "easy", "duration_min": 60, "title": "Spin", "structure": "Easy spin"},
+                         {"max": 190, "rest": 50})["workoutSegments"][0]["workoutSteps"]
+    assert len(easy) == 1 and easy[0]["targetType"]["workoutTargetTypeKey"] == "heart.rate.zone" and easy[0]["targetValueOne"] == 134
+
+
+def test_send_to_garmin_schedules_and_replaces(monkeypatch):
+    from coach import pipeline
+
+    calls = []
+
+    class Fake:
+        def upload_workout(self, payload):
+            calls.append(("upload", payload["workoutName"]))
+            return {"workoutId": 11 + len(calls)}
+
+        def schedule_workout(self, wid, day):
+            calls.append(("schedule", wid, day))
+
+        def delete_workout(self, wid):
+            calls.append(("delete", wid))
+
+    w = {"date": "2026-05-01", "sport": "run", "title": "Easy", "duration_min": 40, "intensity": "easy", "structure": "", "purpose": ""}
+    store = {}
+    e = pipeline.send_to_garmin(store, date(2026, 5, 4), {"id": "a", "key": "k", "workout": w}, client_factory=Fake)
+    assert e["error"] is None and e["date"] == "2026-05-04" and calls[1] == ("schedule", 12, "2026-05-04")
+    pipeline.send_to_garmin(store, date(2026, 5, 4), {"id": "b", "key": "k", "workout": w}, client_factory=Fake)
+    assert ("delete", 12) in calls and store["garmin_push"]["k"]["id"] == "b"
+    bad = pipeline.send_to_garmin(store, date(2026, 5, 4), {"id": "c", "key": "r", "workout": {**w, "sport": "rest"}}, client_factory=Fake)
+    assert "cannot be sent" in bad["error"]

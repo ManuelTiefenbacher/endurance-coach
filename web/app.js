@@ -60,7 +60,7 @@ const GLOSSARY = {
     "https://www.trainingpeaks.com/learn/articles/what-is-normalized-power/"],
   vo2max: ["VO2max (ml/kg/min): maximum rate of oxygen uptake, the ceiling of aerobic performance. Garmin estimates it from pace or power versus heart rate.",
     "https://www.garmin.com/en-US/garmin-technology/running-science/physiological-measurements/vo2-max/"],
-  racePred: ["Garmin race predictions from your VO2max and training history. Assumes proper training for the distance; marathon predictions are optimistic without enough long runs.",
+  racePred: ["Garmin's estimate of what you could run TODAY with your current fitness (VO2max and training history) – not a forecast for race day. Fitness still improves over the remaining weeks; see the AI's race-day projection. Marathon predictions are optimistic without enough long runs.",
     "https://www.garmin.com/en-US/garmin-technology/running-science/physiological-measurements/race-time-prediction/"],
   phase: ["Training phase (periodization): base (aerobic volume), build (threshold and specific work), peak/race-specific, taper (cut volume, keep intensity), recovery.",
     "https://en.wikipedia.org/wiki/Sports_periodization"],
@@ -260,6 +260,7 @@ function setBusy(busy) {
   $("#feel-send").disabled = $("#feel-text").disabled = busy;
   $("#chat-send").disabled = $("#chat-text").disabled = off;
   $("#chat").classList.toggle("busy", busy);
+  document.body.classList.toggle("run-busy", busy);
   $("#mood").classList.toggle("busy", busy);
   if (!busy) return;
   $("#feel-progress").hidden = false;
@@ -282,6 +283,7 @@ function feelError(ex, job) {
   $(`#${kind === "chat" ? "cp" : "fp"}-time`).textContent = "";
   setBusy(false);
   if (kind === "chat") renderChat(session.data || {});
+  if (job?.kind === "garmin" && session.data) render(session.data);
 }
 
 const STEP_LABELS = [[/sync garmin/i, "Syncing Garmin & asking the AI coach…"], [/commit/i, "Saving encrypted data…"],
@@ -325,13 +327,21 @@ async function trackRun(job) {
       const res = await fetch(`store.enc?t=${Date.now()}`, { cache: "no-store" }).catch(() => null);
       if (unloading) return;
       const d = res && res.ok ? await decrypt(await res.json(), session.password) : null;
-      if (d && d.updated_at !== session.updatedAt && (kind !== "chat" || (d.chat || []).some((c) => c.id === job.chatId))) { data = d; break; }
+      const mine = job.kind === "chat" ? (d?.chat || []).some((c) => c.id === job.chatId)
+        : job.kind === "garmin" ? (d?.garmin_push || {})[job.key]?.id === job.pushId : true;
+      if (d && d.updated_at !== session.updatedAt && mine) { data = d; break; }
       await sleep(10000);
     }
     if (!data) throw new Error("The run finished, but the new results are not online yet. Reload the page in a minute.");
     clearJob();
     render(data);
     setBusy(false);
+    if (job.kind === "garmin") {
+      const g = (data.garmin_push || {})[job.key] || {};
+      if (g.error) show(100, `⚠ Could not send “${esc(g.title)}” to Garmin: ${esc(g.error)}`, "err");
+      else { show(100, `✓ “${esc(g.title)}” is in your Garmin calendar on ${dayLabel(g.date)} – sync your watch to get it.`, "ok"); setTimeout(() => { $("#feel-progress").hidden = true; }, 8000); }
+      return;
+    }
     if (kind === "chat") {
       const entry = (data.chat || []).find((c) => c.id === job.chatId);
       if (entry?.error) show(100, `⚠ The coach could not answer: ${esc(entry.error)}`, "err");
@@ -362,6 +372,7 @@ function runProgress(run, jobs, job = {}) {
   const idx = steps.indexOf(cur);
   let label = (STEP_LABELS.find(([re]) => re.test(cur?.name || "")) || [, "Preparing…"])[1];
   if (job.kind === "chat" && /sync garmin/i.test(cur?.name || "")) label = "The coach is thinking about your question…";
+  if (job.kind === "garmin" && /sync garmin/i.test(cur?.name || "")) label = "Creating the workout in Garmin Connect…";
   if (main < 0 || idx < main) return [6 + 9 * (Math.max(idx, 0) / Math.max(main, 1)), label];
   if (idx === main && cur.status === "in_progress") {
     const secs = (Date.now() - new Date(cur.started_at).getTime()) / 1000;
@@ -474,7 +485,7 @@ function renderSpotlight(events, outlook, todayIso) {
         <div class="sp-cd"><b>${e.days_out >= 0 ? e.days_out : "✓"}</b><span>${e.days_out >= 0 ? "days" : "done"}</span></div>
         <div class="sp-t">
           <div class="sp-n">${esc(e.name)} ${tag}</div>
-          <div class="small muted">${dateLabel(e.date)} · ${e.days_out >= 0 ? `${e.weeks_out} weeks` : "past"}${e.goal_time ? ` · goal <b>${esc(e.goal_time)}</b>` : ""}${e.goal_pace_per_km ? ` (${esc(e.goal_pace_per_km)}/km)` : ""}</div>
+          <div class="small muted">${dateLabel(e.date)} · ${e.days_out >= 0 ? `${e.weeks_out} weeks` : "past"}${e.goal_time ? ` · goal <b>${esc(e.goal_time)}</b>` : ""}${e.goal_pace_per_km ? ` (${esc(e.goal_pace_per_km)}/km)` : ""}${ai?.projected ? ` · race-day projection <b>${esc(ai.projected)}</b>` : ""}</div>
         </div>
         <div class="sp-ph"><span class="muted">Phase ${info("phase")}</span><b>${esc(pl)}</b>${nx ? `<span class="small muted">${esc((PHASE_META[nx.phase] || [nx.phase])[0])} in ${nx.days} d</span>` : ""}</div>
       </div>
@@ -524,13 +535,13 @@ function renderCoach(c) {
   const altHtml = alt ? `
     <details class="alt"${w?.sport === "rest" ? "" : " open"}>
       <summary><span class="muted">Alternative ·</span> <span class="tag s-${esc(alt.sport)}">${esc(alt.sport)}</span> <b>${esc(alt.title)}</b> <span class="muted">${fmtMin(alt.duration_min)} · ${esc(alt.intensity)}</span></summary>
-      <pre class="w-struct">${esc(alt.structure)}</pre><div class="small">${esc(alt.purpose)}</div>
+      <pre class="w-struct">${esc(alt.structure)}</pre><div class="small">${esc(alt.purpose)}</div>${gBtn(alt)}
     </details>` : "";
   $("#today-card").innerHTML = w ? `
     <h2>Today ${src("ai")}</h2>${workoutMeta(w)}
     <div class="w-title">${esc(w.title)}</div>
     <pre class="w-struct">${esc(w.structure)}</pre>
-    <div class="small">${esc(w.purpose)}</div>${altHtml}` : `<h2>Today ${src("ai")}</h2><p class='muted'>–</p>`;
+    <div class="small">${esc(w.purpose)}</div>${gBtn(w)}${altHtml}` : `<h2>Today ${src("ai")}</h2><p class='muted'>–</p>`;
 }
 
 function renderPlan(plan) {
@@ -543,7 +554,7 @@ function renderPlan(plan) {
         <span class="dur">${w.duration_min ? fmtMin(w.duration_min) : ""}</span>
         <span class="int i-${esc(w.intensity)}">${esc(w.intensity)}</span>
       </summary>
-      <div class="body"><pre class="w-struct">${esc(w.structure)}</pre><div class="small">${esc(w.purpose)}</div></div>
+      <div class="body"><pre class="w-struct">${esc(w.structure)}</pre><div class="small">${esc(w.purpose)}</div>${gBtn(w)}</div>
     </details>`).join("") : "<p class='muted'>Plan is generated by the AI coach. Add GEMINI_API_KEY or ANTHROPIC_API_KEY to enable it.</p>";
 }
 
@@ -708,20 +719,22 @@ function renderOutlook(items, events, preds) {
   const goal = parseHms(marathon?.goal_time);
   const gap = goal && preds.marathon_s ? preds.marathon_s - goal : null;
   const predHtml = preds.marathon_s ? `
-    <div class="pred-h muted">Garmin race predictions ${info("racePred")} ${src("garmin", { mini: true })}</div>
+    <div class="pred-h muted">If you raced today · Garmin prediction ${info("racePred")} ${src("garmin", { mini: true })}</div>
     <div class="pred">
       <div><b>${fmtSec(preds["5k_s"])}</b><span>5k</span></div>
       <div><b>${fmtSec(preds["10k_s"])}</b><span>10k</span></div>
       <div><b>${fmtSec(preds.half_s)}</b><span>Half</span></div>
-      <div><b class="${gap == null ? "" : gap <= 0 ? "good" : "bad"}">${fmtSec(preds.marathon_s)}</b><span>Marathon${gap != null ? ` ${gap <= 0 ? "−" : "+"}${fmtSec(Math.abs(gap))}` : ""}</span></div>
-    </div>` : "";
+      <div><b class="${gap == null ? "" : gap <= 0 ? "good" : "bad"}">${fmtSec(preds.marathon_s)}</b><span>Marathon${gap != null ? ` ${gap <= 0 ? "−" : "+"}${fmtSec(Math.abs(gap))} vs goal` : ""}</span></div>
+    </div>
+    <div class="small muted">Current fitness, not a race-day forecast – fitness still builds until race day.</div>` : "";
   $("#outlook").innerHTML = (items.map((o) => `
     <div class="ol">
       <div class="ol-head"><span>${esc(o.event)}</span><span class="tag ${o.on_track === "behind" ? "bad" : o.on_track === "too early to tell" ? "" : "good"}">${esc(o.on_track)}</span></div>
+      ${o.projected ? `<div class="ol-proj"><span class="muted">Race-day projection</span> <b>${esc(o.projected)}</b> ${src("ai", { mini: true })}</div>` : ""}
       <div class="small">${esc(o.assessment)}</div>
       <div class="small"><span class="muted">Focus ·</span> ${esc(o.key_focus)}</div>
     </div>`).join("") || "<div class='small'>AI race assessment appears once the coach is enabled.</div>") + predHtml + `
-    <div class="ph">Predicted race times · last 120 days ${info("racePred")} ${src("garmin", { mini: true })}</div>
+    <div class="ph">Garmin "race today" predictions · last 120 days ${info("racePred")} ${src("garmin", { mini: true })}</div>
     <div class="chart sm"><canvas id="chart-pred"></canvas></div>
     <details class="ol-more" id="ol-more">
       <summary>More outlook trends · fitness drivers &amp; AI verdicts</summary>
@@ -1171,7 +1184,7 @@ function renderChat(data) {
   const job = loadJob();
   const entries = (data.chat || []).slice(-30);
   const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  const sess = (w) => `<div class="chat-w"><b>${esc(w.title)}</b>${workoutMeta(w)}${w.structure ? `<p>${esc(w.structure)}</p>` : ""}${w.purpose ? `<p class="muted">${esc(w.purpose)}</p>` : ""}</div>`;
+  const sess = (w) => `<div class="chat-w"><b>${esc(w.title)}</b>${workoutMeta(w)}${w.structure ? `<p>${esc(w.structure)}</p>` : ""}${w.purpose ? `<p class="muted">${esc(w.purpose)}</p>` : ""}${gBtn(w)}</div>`;
   let html = entries.map((c) => `<div class="msg me"><div>${esc(c.q)}</div><time>${when(c.at)}</time></div>
     ${c.error ? `<div class="msg bot err">⚠ ${esc(c.error)}</div>`
       : `<div class="msg bot">${mdLite(c.a)}${(c.sessions || []).map(sess).join("")}<time>${esc(c.source || "AI")}</time></div>`}`).join("");
@@ -1213,4 +1226,41 @@ $("#chat-form").addEventListener("submit", async (e) => {
     $("#chat-text").value = "";
     runJob(job);
   } catch (ex) { feelError(ex, { kind: "chat" }); }
+});
+
+// ------------------------------------------------------------------ send workout to Garmin
+const GARMIN_SPORTS = ["run", "bike", "swim", "strength", "mobility"];
+const PUSH = {};
+const pushKey = (w) => `${w.date}|${w.sport}|${w.title}`;
+
+function gBtn(w) {
+  if (!w || !GARMIN_SPORTS.includes(w.sport)) return "";
+  const key = pushKey(w);
+  PUSH[key] = w;
+  const g = (session.data?.garmin_push || {})[key];
+  const job = loadJob();
+  const sending = job?.kind === "garmin" && job.key === key;
+  const ok = g && !g.error && g.workout_id;
+  const label = sending ? "⏳ Sending to Garmin…" : ok ? `✓ In Garmin calendar · ${dayLabel(g.date)}` : "⌚ Send to Garmin";
+  const title = ok ? "Already in your Garmin calendar – click to send the current version again (replaces it)"
+    : "Create this workout (sport, steps, HR/pace/power targets) in Garmin Connect and add it to the calendar";
+  return `<div class="g-row"><button type="button" class="g-send${ok ? " ok" : ""}${sending ? " sending" : ""}" data-key="${esc(key)}" title="${esc(title)}">${label}</button>${g?.error && !sending ? `<span class="g-err" title="${esc(g.error)}">⚠ last attempt failed</span>` : ""}</div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest(".g-send");
+  if (!b || document.body.classList.contains("run-busy")) return;
+  const w = PUSH[b.dataset.key];
+  if (!w) return;
+  if (!dispatchOk()) { alert("Sending to Garmin needs the DISPATCH_TOKEN secret (see README)."); return; }
+  const pushId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  setBusy(true);
+  b.textContent = "⏳ Sending to Garmin…";
+  b.classList.add("sending");
+  progress(2, `Sending “${esc(w.title)}” to Garmin…`, "", "feel");
+  try {
+    const payload = { id: pushId, key: b.dataset.key, workout: w };
+    const job = await startRun({ garmin_enc: JSON.stringify(await encrypt(payload, session.password)) }, { kind: "garmin", key: b.dataset.key, pushId });
+    runJob(job);
+  } catch (ex) { feelError(ex, { kind: "garmin" }); }
 });

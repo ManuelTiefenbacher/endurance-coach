@@ -106,6 +106,14 @@ The workflow is capped at 25 minutes (20 for the sync/coach step); the AI gets a
   (or opening it while a scheduled run is busy) resumes the progress bar; brief connection problems are
   retried. If the AI fails (overloaded, quota, timeout) you get the reason, and an orange banner stays
   above the Coach section as long as the advice shown is rule-based.
+- **⌚ Send to Garmin** (under Today, the alternative, each planned day and chat suggestions): a short
+  run (no sync, ~1–2 min) creates the workout in Garmin Connect with the right sport, warm-up, repeats,
+  recoveries and cool-down, and HR / pace / power targets parsed from the description (otherwise an HR
+  band for the planned intensity), and schedules it in the Garmin calendar (past dates → today). Sync
+  your watch to get it. Sending again replaces the earlier version. Supported: run, bike, swim,
+  strength, mobility.
+- **Race outlook**: Garmin's prediction is labelled *If you raced today* (current fitness); the AI adds
+  a separate *race-day projection* that accounts for the weeks of training left.
 - **💬 Ask the coach** (bottom-right): ask situational questions such as "I cannot train today – what
   should I focus on?", "I want to do a long run instead of the planned workout" or "I cannot train
   tomorrow – what should I do today?". The question is encrypted and answered in a short run (no Garmin
@@ -124,7 +132,7 @@ $env:DASHBOARD_PASSWORD = "demo"
 .\.venv\Scripts\python -m pytest -q
 ```
 
-Pipeline options: `--days N` (re-sync window), `--note "..."`, `--note-enc '<envelope json>'`, `--mood 1-5`, `--chat-enc '<envelope json>'` (answer a chat question only), `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
+Pipeline options: `--days N` (re-sync window), `--note "..."`, `--note-enc '<envelope json>'`, `--mood 1-5`, `--chat-enc '<envelope json>'` (answer a chat question only), `--garmin-enc '<envelope json>'` (send a workout to Garmin only), `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
 
 ## Notes and limitations
 

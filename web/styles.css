@@ -379,3 +379,13 @@ dialog.modal::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(2px);
 .chat-form textarea:focus { outline: none; border-color: var(--accent); }
 .chat-form :disabled { opacity: .55; cursor: progress; }
 @media (max-width: 680px) { .chat { right: 6px; left: 6px; width: auto; bottom: 68px; height: calc(100vh - 90px); } .chat-open { right: 10px; bottom: 10px; } }
+
+/* ---------- send to Garmin ---------- */
+.g-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.g-send { font: inherit; font-size: .76rem; padding: 4px 10px; border-radius: 999px; border: 1px solid #2b8fd6; background: rgba(43, 143, 214, .12); color: var(--text); cursor: pointer; }
+.g-send:hover { background: rgba(43, 143, 214, .28); }
+.g-send.ok { border-color: #2fa866; background: rgba(47, 168, 102, .12); }
+.g-send.sending { border-style: dashed; cursor: progress; }
+.run-busy .g-send:not(.sending) { opacity: .45; pointer-events: none; }
+.g-err { font-size: .72rem; color: #ff9b9b; cursor: help; }
+.ol-proj { font-size: .86rem; margin: 2px 0 4px; }

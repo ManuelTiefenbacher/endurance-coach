@@ -84,7 +84,7 @@ def record_outlook(store: dict[str, Any]) -> None:
             hist[day] = [{"event": o.get("event"), "on_track": o.get("on_track")} for o in items]
 
 
-def sync_garmin(store: dict[str, Any], days: int | None, today: date) -> None:
+def garmin_client():
     from . import garmin
 
     token_key = os.getenv("GARMIN_TOKEN_KEY")
@@ -96,17 +96,55 @@ def sync_garmin(store: dict[str, Any], days: int | None, today: date) -> None:
             log.warning("Could not decrypt %s (wrong GARMIN_TOKEN_KEY?)", TOKENS_PATH.name)
     tokens = tokens or os.getenv("GARMIN_TOKENS")
 
-    client = garmin.login(tokens, os.getenv("GARMIN_EMAIL"), os.getenv("GARMIN_PASSWORD"))
-    if days is None:
-        days = INITIAL_BACKFILL_DAYS if len(store.get("daily", {})) < 30 else 3
-    log.info("Syncing %d days from Garmin Connect", days)
-    garmin.sync(client, store, days, today)
+    return garmin.login(tokens, os.getenv("GARMIN_EMAIL"), os.getenv("GARMIN_PASSWORD"))
 
-    # Garmin rotates refresh tokens - persist the fresh ones for the next run.
+
+def save_garmin_tokens(client) -> None:
+    """Garmin rotates refresh tokens - persist the fresh ones for the next run."""
+    from . import garmin
+
+    token_key = os.getenv("GARMIN_TOKEN_KEY")
     if token_key:
         crypto.save_encrypted(TOKENS_PATH, garmin.export_tokens(client), token_key)
     else:
         log.warning("GARMIN_TOKEN_KEY not set: refreshed tokens are not persisted")
+
+
+def sync_garmin(store: dict[str, Any], days: int | None, today: date) -> None:
+    from . import garmin
+
+    client = garmin_client()
+    if days is None:
+        days = INITIAL_BACKFILL_DAYS if len(store.get("daily", {})) < 30 else 3
+    log.info("Syncing %d days from Garmin Connect", days)
+    garmin.sync(client, store, days, today)
+    save_garmin_tokens(client)
+
+
+def send_to_garmin(store: dict[str, Any], today: date, sent: dict[str, Any], client_factory=None) -> dict[str, Any]:
+    """Create + schedule a dashboard workout in Garmin Connect; the result is stored per workout key."""
+    from . import garmin_workout
+
+    workout = sent.get("workout") or {}
+    key = str(sent.get("key") or "")[:200]
+    pushes = store.setdefault("garmin_push", {})
+    entry: dict[str, Any] = {"id": str(sent.get("id") or "")[:40], "at": datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds"),
+                             "title": workout.get("title"), "workout_id": None, "date": None, "error": None}
+    previous = (pushes.get(key) or {}).get("workout_id")
+    try:
+        garmin_workout.build_workout(workout)  # validate before logging in
+        client = (client_factory or garmin_client)()
+        entry.update(garmin_workout.push(client, workout, (store.get("summary") or {}).get("hr"), today, previous))
+        if client_factory is None:
+            save_garmin_tokens(client)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Sending the workout to Garmin failed")
+        entry["error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
+        entry["workout_id"] = previous
+    pushes[key] = entry
+    for old in sorted(pushes, key=lambda k: pushes[k].get("at") or "")[:-60]:
+        pushes.pop(old)
+    return entry
 
 
 def run_coach(store: dict[str, Any], summary: dict[str, Any], config: dict[str, Any], today: date, use_ai: bool) -> dict[str, Any]:
@@ -180,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--note", default="", help="how you feel today - passed to the AI coach")
     parser.add_argument("--note-enc", default="", help="note/mood encrypted by the dashboard (JSON envelope)")
     parser.add_argument("--chat-enc", default="", help="chat question encrypted by the dashboard (answer only, no sync)")
+    parser.add_argument("--garmin-enc", default="", help="workout encrypted by the dashboard: create + schedule it in Garmin")
     parser.add_argument("--mood", type=int, choices=range(1, 6), help="self-rated mood 1 (awful) - 5 (great)")
     parser.add_argument("--no-ai", action="store_true", help="skip the AI, use rule-based advice")
     parser.add_argument("--no-sync", action="store_true", help="skip Garmin sync, recompute from stored data")
@@ -204,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         store = demo.generate(today=today)
     else:
         store = crypto.load_encrypted(STORE_PATH, password, default={}) or {}
-        if not args.no_sync and not args.chat_enc.strip():  # chat questions are answered from the stored data
+        if not args.no_sync and not args.chat_enc.strip() and not args.garmin_enc.strip():  # answered from stored data
             sync_garmin(store, args.days, today)
 
     note, mood = args.note.strip(), args.mood
@@ -219,6 +258,20 @@ def main(argv: list[str] | None = None) -> int:
         store.setdefault("notes", {})[today.isoformat()] = note[:1000]
     if mood:
         store.setdefault("mood", {})[today.isoformat()] = mood
+
+    if args.garmin_enc.strip():
+        try:
+            sent = crypto.decrypt_json(json.loads(args.garmin_enc), password)
+        except Exception as exc:  # noqa: BLE001
+            log.error("Could not decrypt the workout: %s", exc)
+            return 1
+        entry = send_to_garmin(store, today, sent)
+        log.info("Workout sent to Garmin: id %s on %s (error: %s)", entry["workout_id"], entry["date"], entry["error"])
+        store["updated_at"] = entry["at"]
+        crypto.save_encrypted(store_path, store, password)
+        if args.site:
+            build_site(args.site, store_path, password)
+        return 0
 
     if args.chat_enc.strip():
         try:

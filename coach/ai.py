@@ -102,6 +102,11 @@ COACH_SCHEMA = {
                     "event": {"type": "string"},
                     "on_track": {"type": "string", "enum": ["ahead", "on track", "behind", "too early to tell"]},
                     "assessment": {"type": "string"},
+                    "projected": {
+                        "type": "string",
+                        "description": "Realistic finish-time range on RACE DAY if training continues as planned, "
+                                       "e.g. '3:08-3:15' (not today's Garmin prediction)",
+                    },
                     "key_focus": {"type": "string"},
                     "phase_focus": {
                         "type": "array", "items": {"type": "string"},
@@ -110,7 +115,7 @@ COACH_SCHEMA = {
                                        "equipment, mental, logistics), based on the athlete's data",
                     },
                 },
-                "required": ["event", "on_track", "assessment", "key_focus", "phase_focus"],
+                "required": ["event", "on_track", "assessment", "projected", "key_focus", "phase_focus"],
                 "additionalProperties": False,
             },
         },
@@ -138,6 +143,10 @@ derived from the athlete data (max/rest HR, LTHR, FTP, goal paces). Respect avai
 - race_outlook.phase_focus: what matters in the event's current phase apart from pace/HR, personalised to my \
 data (e.g. weak sleep -> sleep routine, low strength frequency -> strength). Use events[].phase_guide as a starting point.
 - Be honest about whether goals look realistic given current fitness and race predictions.
+- garmin_race_predictions are Garmin's estimate of what I could run TODAY with my current fitness - not a race-day \
+forecast. Never present them as my expected result or compare them to the goal as if they were. In race_outlook use \
+`projected` for the realistic race-day range (current fitness + typical gains over the weeks left in the remaining \
+phases) and judge on_track from that; mention today's Garmin value only as the starting point.
 - today_alternative: an equivalent option for today in the other main sport (ride instead of run, run instead of \
 ride; swap impact for non-impact when legs are sore) with comparable duration/intensity and its own HR/power/pace targets.
 - today_focus: pick the ONE lever with the biggest payoff today for long-term performance and for feeling better \
