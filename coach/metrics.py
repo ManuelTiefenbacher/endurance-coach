@@ -163,14 +163,14 @@ def recovery_trends(daily: dict[str, dict], today: date) -> dict[str, Any]:
     flags = []
     hrv, rhr, sleep = trends["hrv"], trends["rhr"], trends["sleep_h"]
     if hrv["d7"] and hrv["d28"] and hrv["d7"] < hrv["d28"] * 0.93:
-        flags.append(f"HRV 7-day avg {hrv['d7']} ms is >7% below 28-day baseline {hrv['d28']} ms")
+        flags.append(f"Heart Rate Variability (HRV) 7-day avg {hrv['d7']} ms is >7% below 28-day baseline {hrv['d28']} ms")
     if rhr["d7"] and rhr["d28"] and rhr["d7"] > rhr["d28"] + 3:
-        flags.append(f"Resting HR 7-day avg {rhr['d7']} bpm is elevated vs baseline {rhr['d28']} bpm")
+        flags.append(f"Resting heart rate (RHR) 7-day avg {rhr['d7']} bpm is elevated vs baseline {rhr['d28']} bpm")
     if sleep["d7"] is not None and sleep["d7"] < 7:
         flags.append(f"Average sleep only {sleep['d7']} h over the last 7 days")
     last = daily.get(today.isoformat()) or daily.get((today - timedelta(days=1)).isoformat()) or {}
     if last.get("hrv_status") in ("LOW", "UNBALANCED", "POOR"):
-        flags.append(f"Garmin HRV status: {last['hrv_status']}")
+        flags.append(f"Garmin Heart Rate Variability (HRV) status: {last['hrv_status']}")
     return {"metrics": trends, "flags": flags}
 
 
@@ -227,7 +227,7 @@ PHASE_GUIDE: dict[str, dict[str, Any]] = {
     },
     "taper": {
         "goal": "Shed fatigue while keeping fitness: volume down 40-60 %, keep some intensity.",
-        "benefit": "Glycogen stores refill, muscle damage repairs and HRV rebounds. A good taper is worth 2-3 % "
+        "benefit": "Glycogen stores refill, muscle damage repairs and Heart Rate Variability (HRV) rebounds. A good taper is worth 2-3 % "
                    "race performance without any new fitness.",
         "focus": {
             "all": ["Sleep is the main job: extra sleep 3-5 nights before the race",
@@ -362,8 +362,8 @@ WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 PATTERN_KEYS = {
     "sleep_h": ("sleep", "h", True, 0.5),
     "sleep_score": ("sleep score", "", True, 6),
-    "hrv": ("HRV", "ms", True, None),  # relative: 8 %
-    "rhr": ("resting HR", "bpm", False, 2.5),
+    "hrv": ("Heart Rate Variability (HRV)", "ms", True, None),  # relative: 8 %
+    "rhr": ("resting heart rate (RHR)", "bpm", False, 2.5),
     "stress_avg": ("stress", "", False, 6),
     "bb_high": ("body battery peak", "", True, 8),
 }
@@ -488,7 +488,7 @@ def detect_patterns(daily: dict[str, dict], loads: dict[str, float], today: date
         if after_hard["n"] >= 3 and after_hard["hrv"] and overall["hrv"] and after_hard["hrv"] < overall["hrv"] * 0.93:
             findings.append({
                 "area": "training",
-                "finding": f"HRV drops to {after_hard['hrv']:g} ms after days with load ≥{after_hard['threshold']} (avg {overall['hrv']:g} ms, {after_hard['n']} cases).",
+                "finding": f"Heart Rate Variability (HRV) drops to {after_hard['hrv']:g} ms after days with load ≥{after_hard['threshold']} (avg {overall['hrv']:g} ms, {after_hard['n']} cases).",
                 "suggestion": "Follow hard days with an easy day, extra carbs/protein after the session and an early night.",
             })
 
@@ -572,7 +572,7 @@ def build_summary(store: dict[str, Any], config: dict[str, Any], today: date, hi
     trends = recovery_trends(daily, today)
     if current["ctl"] and current["atl"] / max(current["ctl"], 1) > 1.3:
         trends["flags"].append(
-            f"Acute load ramp: ATL {current['atl']} vs CTL {current['ctl']} (ratio >1.3, elevated injury risk)"
+            f"Acute load ramp: fatigue (ATL) {current['atl']} vs fitness (CTL) {current['ctl']} (load ratio >1.3, elevated injury risk)"
         )
     events = event_status(config.get("events", []), today)
     today_rec = daily.get(today.isoformat(), {})

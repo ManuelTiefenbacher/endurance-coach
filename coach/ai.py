@@ -61,7 +61,7 @@ COACH_SCHEMA = {
             "description": "Fitness form tracking: how form developed over the past ~2 weeks and how to progress most next",
             "properties": {
                 "summary": {"type": "string", "description": "2-3 sentences on the form trend of the past days with numbers "
-                                                             "(fitness/CTL change, fatigue, TSB, HRV/sleep) and what it means"},
+                                                             "(fitness (CTL) change, fatigue (ATL), form (TSB), Heart Rate Variability (HRV), sleep) and what it means"},
                 "focus_next_days": {"type": "array", "items": {"type": "string"},
                                     "description": "2-4 concrete levers for the most progress over the next 3-5 days"},
             },
@@ -172,6 +172,10 @@ with numbers and sample size, the likely cause and a concrete fix. Only report w
 - You are not a doctor: for chest pain, dizziness, persistent pain or illness symptoms, advise seeing a physician.
 - athlete_chat_last_7d: questions the athlete asked you in the chat and your answers. Respect constraints \
 mentioned there (e.g. could not train on a day, swapped or moved a session) when planning.
+- Never use bare abbreviations in any text you write. Always give the full term first with the abbreviation in \
+brackets, e.g. fitness (CTL), fatigue (ATL), form (TSB), load ratio (ATL/CTL), Heart Rate Variability (HRV), \
+resting heart rate (RHR), heart rate (HR), functional threshold power (FTP), lactate threshold heart rate (LTHR), \
+maximal oxygen uptake (VO2max). Units like bpm, km, min/km and W are fine.
 - Keep text concise and practical. Write in the requested language."""
 
 CHAT_SCHEMA = {
@@ -404,7 +408,7 @@ def _rest_or(sport: str, title: str, minutes: int, intensity: str, structure: st
 
 
 FORM_FOCUS = {
-    "overreaching": ["Two to three easy or rest days until TSB is above -20", "Sleep 8+ h and eat enough carbs", "No intensity until HRV is back at baseline"],
+    "overreaching": ["Two to three easy or rest days until form (TSB) is above -20", "Sleep 8+ h and eat enough carbs", "No intensity until Heart Rate Variability (HRV) is back at baseline"],
     "building": ["Keep the weekly load rise below ~10 %", "Protect the key session and keep the rest truly easy", "Prioritise sleep to absorb the load"],
     "detraining": ["Add one extra easy session or extend the long run by 10-15 min", "Get back to a consistent weekly rhythm", "Increase load gradually, max ~10 % per week"],
     "fresh": ["Use the freshness for a quality session (tempo or intervals)", "Step up weekly volume slightly", "Keep the long session in the plan"],
@@ -429,9 +433,9 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
     if status == "red":
         today_w = _rest_or("rest", "Rest day", 0, "rest", "Full rest, light walk and mobility if you like.", "Recover; signals are suppressed.", today)
     elif status == "amber":
-        today_w = _rest_or("run", "Easy aerobic run", 40, "easy", f"40 min easy, HR {z2}.", "Maintain aerobic stimulus with low stress.", today)
+        today_w = _rest_or("run", "Easy aerobic run", 40, "easy", f"40 min easy, heart rate {z2}.", "Maintain aerobic stimulus with low stress.", today)
     else:
-        today_w = _rest_or("run", "Aerobic run + strides", 55, "easy", f"45 min HR {z2}, then 6x20 s strides, 5 min cool-down.", "Aerobic base and economy.", today)
+        today_w = _rest_or("run", "Aerobic run + strides", 55, "easy", f"45 min at heart rate {z2}, then 6x20 s strides, 5 min cool-down.", "Aerobic base and economy.", today)
     if status == "red":
         focus = {"title": "Recover: rest and sleep 8+ h tonight", "why": "; ".join(flags) or f"Readiness only {score}.",
                  "actions": ["Skip hard training today", "Eat enough carbs and protein", "Lights out 30 min earlier"]}
@@ -444,13 +448,13 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
     patterns = (summary.get("patterns") or {}).get("findings") or []
     if today_w["sport"] == "run":
         alt = _rest_or("bike", "Endurance ride (instead of the run)", round(today_w["duration_min"] * 1.4), today_w["intensity"],
-                       f"{round(today_w['duration_min'] * 1.4)} min steady spin at HR {z2}, cadence 85-95.",
+                       f"{round(today_w['duration_min'] * 1.4)} min steady spin at heart rate {z2}, cadence 85-95.",
                        "Same aerobic stimulus without running impact.", today)
     elif today_w["sport"] == "rest":
-        alt = _rest_or("bike", "Recovery spin", 30, "recovery", "30 min very easy spin, HR below zone 2.", "Promote blood flow if you feel like moving.", today)
+        alt = _rest_or("bike", "Recovery spin", 30, "recovery", "30 min very easy spin, heart rate below zone 2.", "Promote blood flow if you feel like moving.", today)
     else:
         alt = _rest_or("run", "Easy run (instead of the ride)", max(30, round(today_w["duration_min"] * 0.7)), "easy",
-                       f"{max(30, round(today_w['duration_min'] * 0.7))} min easy at HR {z2}.", "Aerobic stimulus in less time.", today)
+                       f"{max(30, round(today_w['duration_min'] * 0.7))} min easy at heart rate {z2}.", "Aerobic stimulus in less time.", today)
     return {
         "headline": f"Rule-based guidance (AI unavailable: {reason})",
         "today_focus": focus,

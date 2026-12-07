@@ -69,7 +69,7 @@ def test_recovery_flags_detect_suppressed_hrv_and_high_rhr():
         daily[d] = {"hrv": 45 if recent else 65, "rhr": 58 if recent else 50, "sleep_h": 7.5}
     flags = metrics.recovery_trends(daily, today)["flags"]
     assert any("HRV" in f for f in flags)
-    assert any("Resting HR" in f for f in flags)
+    assert any("Resting heart rate (RHR)" in f for f in flags)
 
 
 def test_weekly_volume_buckets_by_iso_week():

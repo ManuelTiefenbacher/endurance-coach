@@ -61,7 +61,7 @@ def _minutes_near(text: str, words: str) -> float | None:
 
 def _hr_ranges(text: str) -> list[tuple[int, int]]:
     out = [(int(a), int(b)) for a, b in re.findall(r"(\d{2,3})\s*[-–]\s*(\d{2,3})\s*bpm", text, re.I)]
-    out += [(int(a), int(b)) for a, b in re.findall(r"HR\s*(?:of\s*)?(\d{2,3})\s*[-–]\s*(\d{2,3})(?!\s*bpm)", text, re.I)]
+    out += [(int(a), int(b)) for a, b in re.findall(r"(?:HR\)?|heart rate)\s*(?:of\s*)?(\d{2,3})\s*[-–]\s*(\d{2,3})(?!\s*bpm)", text, re.I)]
     return [(lo, hi) for lo, hi in out if 60 <= lo < hi <= 230]
 
 
