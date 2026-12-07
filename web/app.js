@@ -1307,7 +1307,7 @@ function renderForm(s, coach) {
     const lbl = (x, side) => (x == null ? "" : `<em class="${side}" style="left:${pos(x)}%">${fmt(x)}</em>`);
     return { st: zones[i][1], html: `<div class="fm-scale" title="limits of the current zone: ${lo == null ? "–" : fmt(lo)} … ${hi == null ? "–" : fmt(hi)}"><div class="bar">${segs}<i style="left:${pos(v)}%"></i></div><div class="lim">${lbl(lo, "lo")}${lbl(hi, "hi")}</div></div>` };
   };
-  const stat = (k, v, sub, sc = { st: "", html: "" }) => `<div class="fm-s ${sc.st}"><span class="muted">${k}</span><b>${v}</b><span class="small">${sub}</span>${sc.html}</div>`;
+  const stat = (k, v, sub, sc = { st: "", html: "" }) => `<div class="fm-s ${sc.st ? `s-${sc.st}` : ""}"><span class="muted">${k}</span><b>${v}</b><span class="small">${sub}</span>${sc.html}</div>`;
   const atlRatio = f.ctl ? f.atl / f.ctl : null;
   const ai = coach.form || {};
   const aiSrc = coach.source === "fallback" ? "script" : "ai";
