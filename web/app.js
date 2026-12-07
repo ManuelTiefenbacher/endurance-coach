@@ -1295,9 +1295,19 @@ function renderForm(s, coach) {
   const fs = s.fitness?.series || [];
   const atl7 = fs.length > 7 ? fs[fs.length - 8].atl : null;
   const loadDiff = f.load_prev_7d ? Math.round((f.load_7d / f.load_prev_7d - 1) * 100) : null;
-  // st: good (green) · warn (amber) · bad (red) · "" (neutral)
-  const stat = (k, v, sub, st = "") => `<div class="fm-s ${st}"><span class="muted">${k}</span><b>${v}</b><span class="small">${sub}</span></div>`;
-  const band = (v, rules) => (v == null || Number.isNaN(v) ? "" : rules.find(([test]) => test(v))?.[1] || "");
+  // Scale tile: zones = [[upper bound, state], ...] covering [min, max]; state good · warn · bad · "" (neutral)
+  const scale = (v, [min, max], zones, unit = "", d = 0) => {
+    if (v == null || Number.isNaN(v)) return { st: "", html: "" };
+    const i = Math.max(0, zones.findIndex(([to]) => v <= to)) || (v > zones.at(-1)[0] ? zones.length - 1 : 0);
+    const pos = (x) => ((Math.min(max, Math.max(min, x)) - min) / (max - min)) * 100;
+    let prev = min;
+    const segs = zones.map(([to, st]) => { const s = `<span class="z z-${st || "n"}" style="width:${pos(to) - pos(prev)}%"></span>`; prev = to; return s; }).join("");
+    const lo = i > 0 ? zones[i - 1][0] : null, hi = i < zones.length - 1 ? zones[i][0] : null;
+    const fmt = (x) => `${x > 0 && unit !== " h" && min < 0 ? "+" : ""}${Number(x).toFixed(d)}${unit}`;
+    const lbl = (x, side) => (x == null ? "" : `<em class="${side}" style="left:${pos(x)}%">${fmt(x)}</em>`);
+    return { st: zones[i][1], html: `<div class="fm-scale" title="limits of the current zone: ${lo == null ? "–" : fmt(lo)} … ${hi == null ? "–" : fmt(hi)}"><div class="bar">${segs}<i style="left:${pos(v)}%"></i></div><div class="lim">${lbl(lo, "lo")}${lbl(hi, "hi")}</div></div>` };
+  };
+  const stat = (k, v, sub, sc = { st: "", html: "" }) => `<div class="fm-s ${sc.st}"><span class="muted">${k}</span><b>${v}</b><span class="small">${sub}</span>${sc.html}</div>`;
   const atlRatio = f.ctl ? f.atl / f.ctl : null;
   const ai = coach.form || {};
   const aiSrc = coach.source === "fallback" ? "script" : "ai";
@@ -1309,19 +1319,19 @@ function renderForm(s, coach) {
         <div class="fm-state"><span class="fm-ic">${icon}</span><div><b>${esc(label)}</b><div class="small">${esc(f.meaning)}</div></div></div>
         <div class="fm-stats">
           ${stat(`Fitness (CTL) ${info("ctl")}`, num(f.ctl), `${sign(f.ctl_change_7d)} 7 d · ${sign(f.ctl_change_28d)} 28 d`,
-            band(f.ctl_change_7d, [[(v) => v < -2, "bad"], [(v) => v < 0.5, "warn"], [() => true, "good"]]))}
+            scale(f.ctl_change_7d, [-6, 10], [[-2, "bad"], [0.5, "warn"], [5, "good"], [8, "warn"], [10, "bad"]], "", 1))}
           ${stat(`Fatigue (ATL) ${info("atl")}`, num(f.atl), `${atl7 == null ? "" : `${sign(f.atl - atl7)} vs 7 d ago · `}${atlRatio == null ? "" : `${Math.round(atlRatio * 100)} % of fitness`}`,
-            band(atlRatio, [[(v) => v > 1.3, "bad"], [(v) => v > 1.15, "warn"], [() => true, "good"]]))}
+            scale(atlRatio == null ? null : atlRatio * 100, [60, 160], [[115, "good"], [130, "warn"], [160, "bad"]], " %"))}
           ${stat(`Form (TSB) ${info("tsb")}`, num(f.tsb), f.tsb < -25 ? "overreaching" : f.tsb < -10 ? "productive fatigue" : f.tsb > 25 ? "losing fitness" : f.tsb > 5 ? "fresh" : "neutral",
-            band(f.tsb, [[(v) => v < -25, "bad"], [(v) => v < -10, "good"], [(v) => v <= 5, ""], [(v) => v <= 25, "good"], [() => true, "warn"]]))}
+            scale(f.tsb, [-40, 35], [[-25, "bad"], [-10, "good"], [5, ""], [25, "good"], [35, "warn"]]))}
           ${stat(`Load 7 d ${info("load")}`, num(f.load_7d), loadDiff == null ? "" : `${sign(loadDiff, 0)} % vs prev. week`,
-            band(loadDiff, [[(v) => v > 25, "bad"], [(v) => v > 15, "warn"], [(v) => v < -30, "warn"], [() => true, "good"]]))}
+            scale(loadDiff, [-50, 50], [[-30, "warn"], [15, "good"], [25, "warn"], [50, "bad"]], " %"))}
           ${stat(`Load ratio ${info("acwr")}`, f.acwr == null ? "–" : f.acwr.toFixed(2), "sweet spot 0.8–1.3",
-            band(f.acwr, [[(v) => v > 1.5, "bad"], [(v) => v > 1.3 || v < 0.8, "warn"], [() => true, "good"]]))}
+            scale(f.acwr, [0.4, 2], [[0.8, "warn"], [1.3, "good"], [1.5, "warn"], [2, "bad"]], "", 1))}
           ${f.hrv_vs_baseline_pct != null ? stat(`HRV ${info("hrv")}`, `${sign(f.hrv_vs_baseline_pct)} %`, "7 d vs baseline",
-            band(f.hrv_vs_baseline_pct, [[(v) => v < -7, "bad"], [(v) => v < -2, "warn"], [() => true, "good"]])) : ""}
+            scale(f.hrv_vs_baseline_pct, [-20, 15], [[-7, "bad"], [-2, "warn"], [15, "good"]], " %")) : ""}
           ${f.sleep_h_7d != null ? stat("Sleep", `${num(f.sleep_h_7d, 1)} h`, "Ø 7 d",
-            band(f.sleep_h_7d, [[(v) => v < 7, "bad"], [(v) => v < 7.5, "warn"], [() => true, "good"]])) : ""}
+            scale(f.sleep_h_7d, [5, 9.5], [[7, "bad"], [7.5, "warn"], [9.5, "good"]], " h", 1)) : ""}
         </div>
         <div class="fm-legend small muted"><i class="lg-good">good</i><i class="lg-warn">watch</i><i class="lg-bad">act now</i></div>
         <div class="chart fm-chart"><canvas id="chart-form"></canvas></div>
