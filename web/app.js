@@ -1292,11 +1292,13 @@ function renderForm(s, coach) {
   if (!f) return;
   const [label, col, icon] = FORM_META[f.state] || [f.state, "#8a96a3", "•"];
   const sign = (v, d = 1) => (v == null ? "–" : `${v > 0 ? "+" : ""}${Number(v).toFixed(d)}`);
-  const cls = (v, good) => (v == null || v === 0 ? "" : (v > 0) === good ? "good" : "bad");
   const fs = s.fitness?.series || [];
   const atl7 = fs.length > 7 ? fs[fs.length - 8].atl : null;
   const loadDiff = f.load_prev_7d ? Math.round((f.load_7d / f.load_prev_7d - 1) * 100) : null;
-  const stat = (k, v, sub, c = "") => `<div class="fm-s"><span class="muted">${k}</span><b class="${c}">${v}</b><span class="small muted">${sub}</span></div>`;
+  // st: good (green) · warn (amber) · bad (red) · "" (neutral)
+  const stat = (k, v, sub, st = "") => `<div class="fm-s ${st}"><span class="muted">${k}</span><b>${v}</b><span class="small">${sub}</span></div>`;
+  const band = (v, rules) => (v == null || Number.isNaN(v) ? "" : rules.find(([test]) => test(v))?.[1] || "");
+  const atlRatio = f.ctl ? f.atl / f.ctl : null;
   const ai = coach.form || {};
   const aiSrc = coach.source === "fallback" ? "script" : "ai";
   el.style.setProperty("--fc", col);
@@ -1306,14 +1308,22 @@ function renderForm(s, coach) {
       <div class="fm-left">
         <div class="fm-state"><span class="fm-ic">${icon}</span><div><b>${esc(label)}</b><div class="small">${esc(f.meaning)}</div></div></div>
         <div class="fm-stats">
-          ${stat(`Fitness (CTL) ${info("ctl")}`, num(f.ctl), `<span class="${cls(f.ctl_change_7d, true)}">${sign(f.ctl_change_7d)}</span> 7 d · ${sign(f.ctl_change_28d)} 28 d`)}
-          ${stat(`Fatigue (ATL) ${info("atl")}`, num(f.atl), atl7 == null ? "" : `${sign(f.atl - atl7)} vs 7 d ago`, f.atl > f.ctl * 1.3 ? "bad" : "")}
-          ${stat(`Form (TSB) ${info("tsb")}`, num(f.tsb), f.tsb < -25 ? "overreaching" : f.tsb < -10 ? "productive fatigue" : f.tsb > 5 ? "fresh" : "neutral", f.tsb < -25 ? "bad" : f.tsb > 5 ? "good" : "")}
-          ${stat(`Load 7 d ${info("load")}`, num(f.load_7d), loadDiff == null ? "" : `${sign(loadDiff, 0)} % vs prev. week`, loadDiff > 15 ? "bad" : "")}
-          ${stat(`Load ratio ${info("acwr")}`, f.acwr == null ? "–" : f.acwr.toFixed(2), "sweet spot 0.8–1.3", f.acwr == null ? "" : f.acwr > 1.5 ? "bad" : f.acwr >= 0.8 && f.acwr <= 1.3 ? "good" : "")}
-          ${f.hrv_vs_baseline_pct != null ? stat(`HRV ${info("hrv")}`, `${sign(f.hrv_vs_baseline_pct)} %`, "7 d vs baseline", f.hrv_vs_baseline_pct < -7 ? "bad" : f.hrv_vs_baseline_pct >= 0 ? "good" : "") : ""}
-          ${f.sleep_h_7d != null ? stat("Sleep", `${num(f.sleep_h_7d, 1)} h`, "Ø 7 d", f.sleep_h_7d < 7 ? "bad" : "") : ""}
+          ${stat(`Fitness (CTL) ${info("ctl")}`, num(f.ctl), `${sign(f.ctl_change_7d)} 7 d · ${sign(f.ctl_change_28d)} 28 d`,
+            band(f.ctl_change_7d, [[(v) => v < -2, "bad"], [(v) => v < 0.5, "warn"], [() => true, "good"]]))}
+          ${stat(`Fatigue (ATL) ${info("atl")}`, num(f.atl), `${atl7 == null ? "" : `${sign(f.atl - atl7)} vs 7 d ago · `}${atlRatio == null ? "" : `${Math.round(atlRatio * 100)} % of fitness`}`,
+            band(atlRatio, [[(v) => v > 1.3, "bad"], [(v) => v > 1.15, "warn"], [() => true, "good"]]))}
+          ${stat(`Form (TSB) ${info("tsb")}`, num(f.tsb), f.tsb < -25 ? "overreaching" : f.tsb < -10 ? "productive fatigue" : f.tsb > 25 ? "losing fitness" : f.tsb > 5 ? "fresh" : "neutral",
+            band(f.tsb, [[(v) => v < -25, "bad"], [(v) => v < -10, "good"], [(v) => v <= 5, ""], [(v) => v <= 25, "good"], [() => true, "warn"]]))}
+          ${stat(`Load 7 d ${info("load")}`, num(f.load_7d), loadDiff == null ? "" : `${sign(loadDiff, 0)} % vs prev. week`,
+            band(loadDiff, [[(v) => v > 25, "bad"], [(v) => v > 15, "warn"], [(v) => v < -30, "warn"], [() => true, "good"]]))}
+          ${stat(`Load ratio ${info("acwr")}`, f.acwr == null ? "–" : f.acwr.toFixed(2), "sweet spot 0.8–1.3",
+            band(f.acwr, [[(v) => v > 1.5, "bad"], [(v) => v > 1.3 || v < 0.8, "warn"], [() => true, "good"]]))}
+          ${f.hrv_vs_baseline_pct != null ? stat(`HRV ${info("hrv")}`, `${sign(f.hrv_vs_baseline_pct)} %`, "7 d vs baseline",
+            band(f.hrv_vs_baseline_pct, [[(v) => v < -7, "bad"], [(v) => v < -2, "warn"], [() => true, "good"]])) : ""}
+          ${f.sleep_h_7d != null ? stat("Sleep", `${num(f.sleep_h_7d, 1)} h`, "Ø 7 d",
+            band(f.sleep_h_7d, [[(v) => v < 7, "bad"], [(v) => v < 7.5, "warn"], [() => true, "good"]])) : ""}
         </div>
+        <div class="fm-legend small muted"><i class="lg-good">good</i><i class="lg-warn">watch</i><i class="lg-bad">act now</i></div>
         <div class="chart fm-chart"><canvas id="chart-form"></canvas></div>
       </div>
       <div class="fm-right">
