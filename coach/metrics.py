@@ -550,6 +550,255 @@ def form_status(series: list[dict[str, Any]], trends: dict[str, Any]) -> dict[st
     }
 
 
+# ---------------------------------------------------------------- season plan
+
+# Share of the athlete's average weekly hours per phase (down weeks every 4th week of a block).
+PHASE_LOAD = {"base": 0.9, "build": 1.05, "race-specific / peak": 1.1, "taper": 0.65, "race": 0.4, "post-race recovery": 0.45}
+DOWN_WEEK = 0.75
+
+
+def season_plan(events: list[dict[str, Any]], weekly_hours: float | None, volume: list[dict[str, Any]], today: date,
+                past_weeks: int = 8) -> dict[str, Any] | None:
+    """Week-by-week phase and target hours from now until the last event (+ recovery), with past actual hours."""
+    evs = [e for e in events if e.get("days_out", -99) >= -14 and (e.get("priority") or "A") in ("A", "B")]
+    if not evs:
+        return None
+    hours = float(weekly_hours or 6)
+    actual = {w["week"]: w.get("total_hours") for w in volume}
+    first = week_start(today) - timedelta(weeks=past_weeks)
+    last_ev = max(date.fromisoformat(e["date"]) for e in evs)
+    end = week_start(last_ev + timedelta(days=14))
+    weeks: list[dict[str, Any]] = []
+    wk = first
+    while wk <= end:
+        mid = wk + timedelta(days=3)
+        done = [e for e in evs if date.fromisoformat(e["date"]) < wk and (mid - date.fromisoformat(e["date"])).days <= 14]
+        nxt = [e for e in evs if date.fromisoformat(e["date"]) >= wk]
+        if done:
+            ev, phase = done[-1], "post-race recovery"
+        elif nxt:
+            ev = min(nxt, key=lambda e: e["date"])
+            ev_date = date.fromisoformat(ev["date"])
+            phase = "race" if wk <= ev_date <= wk + timedelta(days=6) else training_phase((ev_date - mid).days, ev["sport"])
+        else:
+            break
+        factor = PHASE_LOAD.get(phase, 1.0)
+        if phase == "taper":
+            factor = 0.75 if (date.fromisoformat(ev["date"]) - mid).days > 14 else 0.6
+        weeks.append({"week": wk.isoformat(), "phase": phase, "event": ev["name"], "factor": factor,
+                      "actual_h": actual.get(wk.isoformat()) if wk <= today else None, "current": wk == week_start(today)})
+        wk += timedelta(weeks=1)
+    # Down weeks counted back from the end of each block, so they stay put as the weeks pass:
+    # the last week before a new phase is always a recovery week, then every 4th week before it.
+    pos = []
+    for i, w in enumerate(weeks):
+        cont = i and weeks[i - 1]["phase"] == w["phase"] and weeks[i - 1]["event"] == w["event"]
+        pos.append(pos[-1] + 1 if cont else 0)
+    remaining = 0
+    for i in range(len(weeks) - 1, -1, -1):
+        w = weeks[i]
+        same = i + 1 < len(weeks) and weeks[i + 1]["phase"] == w["phase"] and weeks[i + 1]["event"] == w["event"]
+        remaining = remaining + 1 if same else 0
+        w["down_week"] = w["phase"] in ("base", "build") and remaining % 4 == 0 and pos[i] >= 2
+        w["target_h"] = round(hours * w.pop("factor") * (DOWN_WEEK if w["down_week"] else 1), 1)
+    return {"weekly_hours": hours, "weeks": weeks,
+            "events": [{"name": e["name"], "date": e["date"], "sport": e["sport"], "priority": e.get("priority", "A")} for e in evs]}
+
+
+# ---------------------------------------------------------------- planned vs done
+
+PLAN_SPORT_MATCH = {"run": {"run"}, "bike": {"bike"}, "swim": {"swim"}, "brick": {"run", "bike"},
+                    "strength": {"strength", "other"}, "mobility": {"strength", "other"}}
+
+
+def _session_status(planned: dict[str, Any] | None, alt: dict[str, Any] | None, acts: list[dict[str, Any]], is_today: bool) -> tuple[str, float | None]:
+    total = sum(a.get("duration_min") or 0 for a in acts)
+    if not planned:
+        return "none", None
+    if planned.get("sport") == "rest" or planned.get("intensity") == "rest":
+        return ("rest" if total < 30 else "extra"), None
+    want = planned.get("duration_min") or 0
+    best = 0.0
+    for option in (planned, alt):
+        if not option:
+            continue
+        sports = PLAN_SPORT_MATCH.get(option.get("sport"), set())
+        mins = sum(a.get("duration_min") or 0 for a in acts if a.get("sport") in sports)
+        best = max(best, mins / max(option.get("duration_min") or want or 1, 1))
+    if best >= 0.8:
+        return "hit", round(best, 2)
+    if best >= 0.3 or (want and total / want >= 0.6):
+        return "partial", round(max(best, total / want if want else 0), 2)
+    return ("open" if is_today else "missed"), round(best, 2)
+
+
+def plan_adherence(coach_history: dict[str, Any], activities: Iterable[dict], today: date, days: int = 28) -> dict[str, Any] | None:
+    """Compare each day's planned session (as the coach gave it that day) with what was actually done."""
+    by_day: dict[str, list[dict]] = {}
+    for a in activities:
+        if a.get("date"):
+            by_day.setdefault(a["date"], []).append(a)
+    rows = []
+    for i in range(days - 1, -1, -1):
+        d = today - timedelta(days=i)
+        iso = d.isoformat()
+        entry = coach_history.get(iso) if isinstance(coach_history.get(iso), dict) else None
+        planned = (entry or {}).get("today")
+        alt = (entry or {}).get("today_alternative")
+        if not planned:  # day without an update: take the plan made the day before
+            prev = coach_history.get((d - timedelta(days=1)).isoformat())
+            planned = next((w for w in (prev or {}).get("plan") or [] if w.get("date") == iso), None) if isinstance(prev, dict) else None
+            alt = None
+        acts = by_day.get(iso, [])
+        status, ratio = _session_status(planned, alt, acts, d == today)
+        if status == "none" and not acts:
+            continue
+        rows.append({
+            "date": iso, "status": status, "ratio": ratio,
+            "planned": {k: planned.get(k) for k in ("sport", "title", "duration_min", "intensity")} if planned else None,
+            "done": [{"sport": a.get("sport"), "name": a.get("name"), "duration_min": a.get("duration_min")} for a in acts],
+        })
+    if not rows:
+        return None
+    score = {"hit": 1.0, "rest": 1.0, "partial": 0.5, "missed": 0.0}
+
+    def rate(items: list[dict[str, Any]]) -> float | None:
+        counted = [r for r in items if r["status"] in score]
+        return round(100 * sum(score[r["status"]] for r in counted) / len(counted)) if counted else None
+
+    weeks: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        weeks.setdefault(week_start(date.fromisoformat(r["date"])).isoformat(), []).append(r)
+    counts = {s: sum(r["status"] == s for r in rows) for s in ("hit", "partial", "missed", "rest", "extra")}
+    return {"days": rows, "rate": rate(rows), "counts": counts,
+            "weeks": [{"week": w, "rate": rate(items), **{s: sum(r["status"] == s for r in items) for s in ("hit", "partial", "missed")}}
+                      for w, items in sorted(weeks.items())]}
+
+
+# ---------------------------------------------------------------- training zones
+
+RUN_HR_ZONES = [("Z1", "Recovery", 0, 0.85), ("Z2", "Endurance", 0.85, 0.90), ("Z3", "Tempo", 0.90, 0.95),
+                ("Z4", "Threshold", 0.95, 1.00), ("Z5", "VO2max", 1.00, None)]
+# % of threshold pace (time per km): higher = slower
+RUN_PACE_ZONES = [("Z1", "Recovery", 1.29, None), ("Z2", "Endurance", 1.14, 1.29), ("Z3", "Tempo", 1.06, 1.14),
+                  ("Z4", "Threshold", 0.99, 1.06), ("Z5", "VO2max", None, 0.99)]
+BIKE_POWER_ZONES = [("Z1", "Recovery", 0, 0.55), ("Z2", "Endurance", 0.56, 0.75), ("Z3", "Tempo", 0.76, 0.90),
+                    ("Z4", "Threshold", 0.91, 1.05), ("Z5", "VO2max", 1.06, 1.20), ("Z6", "Anaerobic", 1.21, None)]
+
+
+def _fmt_pace(sec_per_km: float | None) -> str | None:
+    return fmt_hms(sec_per_km) if sec_per_km else None
+
+
+def training_zones(athlete: dict[str, Any], thresholds: dict[str, Any], activities: list[dict], preds: dict[str, Any],
+                   hr: dict[str, Any], today: date) -> dict[str, Any]:
+    """Heart-rate, pace and power zones from settings, Garmin thresholds, race predictions or recent best efforts."""
+    since = (today - timedelta(days=120)).isoformat()
+    recent = [a for a in activities if (a.get("date") or "") >= since]
+    max_hr = hr.get("max") or 190
+
+    # Lactate threshold heart rate (running)
+    lthr, lthr_src = athlete.get("lthr_run"), "your settings"
+    if not lthr and thresholds.get("lthr_run"):
+        lthr, lthr_src = thresholds["lthr_run"], "Garmin lactate threshold"
+    if not lthr:
+        efforts = [a["avg_hr"] for a in recent if a.get("sport") == "run" and a.get("avg_hr")
+                   and 25 <= (a.get("duration_min") or 0) <= 70 and a["avg_hr"] >= 0.85 * max_hr]
+        if efforts:
+            lthr, lthr_src = max(efforts), "best 25-70 min run effort (last 120 days)"
+        else:
+            lthr, lthr_src = round(0.89 * max_hr), "estimate: 89 % of max heart rate"
+    lthr = int(round(lthr))
+    hr_zones = [{"zone": z, "name": n, "lo": round(lo * lthr) if lo else None, "hi": round(hi * lthr) - 1 if hi else None}
+                for z, n, lo, hi in RUN_HR_ZONES]
+
+    # Threshold pace (running), seconds per km
+    tpace, tpace_src = None, None
+    if thresholds.get("lt_speed_mps"):
+        tpace, tpace_src = 1000 / thresholds["lt_speed_mps"], "Garmin lactate threshold"
+    elif preds.get("10k_s") and preds.get("half_s"):
+        tpace, tpace_src = (preds["10k_s"] / 10 + preds["half_s"] / 21.0975) / 2, "Garmin race predictions (10 km / half)"
+    elif preds.get("10k_s"):
+        tpace, tpace_src = preds["10k_s"] / 10 * 1.04, "Garmin 10 km prediction"
+    pace_zones = [{"zone": z, "name": n, "fast": _fmt_pace(tpace * lo) if lo else None, "slow": _fmt_pace(tpace * hi) if hi else None}
+                  for z, n, lo, hi in RUN_PACE_ZONES] if tpace else []
+
+    # Functional threshold power (bike)
+    ftp, ftp_src = athlete.get("ftp_bike"), "your settings"
+    if not ftp and thresholds.get("ftp_bike"):
+        ftp, ftp_src = thresholds["ftp_bike"], "Garmin FTP"
+    if not ftp:
+        rides = [a.get("norm_power") or a.get("avg_power") for a in recent if a.get("sport") == "bike"
+                 and 40 <= (a.get("duration_min") or 0) <= 90 and (a.get("norm_power") or a.get("avg_power"))]
+        ftp, ftp_src = (round(max(rides) * 0.95), "95 % of best 40-90 min ride power (last 120 days)") if rides else (None, None)
+    power_zones = [{"zone": z, "name": n, "lo": round(lo * ftp) if lo else 0, "hi": round(hi * ftp) if hi else None}
+                   for z, n, lo, hi in BIKE_POWER_ZONES] if ftp else []
+
+    return {
+        "run": {"lthr": lthr, "lthr_source": lthr_src, "hr": hr_zones,
+                "threshold_pace": _fmt_pace(tpace), "pace_source": tpace_src, "pace": pace_zones},
+        "bike": {"ftp": int(ftp) if ftp else None, "ftp_source": ftp_src, "power": power_zones,
+                 "hr": [{"zone": z["zone"], "name": z["name"], "lo": round(z["lo"] * 0.95) if z["lo"] else None,
+                         "hi": round(z["hi"] * 0.95) if z["hi"] else None} for z in hr_zones]},
+        "swim": {"css": athlete.get("css_swim")},
+        "max_hr": max_hr, "rest_hr": hr.get("rest"),
+    }
+
+
+# ---------------------------------------------------------------- illness check
+
+ILLNESS_WORDS = ("sick", "illness", "feel ill", "feeling ill", "a cold", "flu", "fever", "sore throat", "cough", "covid", "krank", "erkält", "fieber",
+                 "halsweh", "halsschmerz", "husten", "grippe", "schnupfen", "verkühl")
+
+
+def illness_check(daily: dict[str, dict], notes: dict[str, str], today: date) -> dict[str, Any]:
+    """Early warning: last 2 days vs personal 4-week baseline (resting HR up, HRV down, breathing/stress up, notes)."""
+    recent = [daily.get((today - timedelta(days=i)).isoformat(), {}) for i in range(2)]
+
+    def now(key: str) -> float | None:
+        return _avg(r.get(key) for r in recent)
+
+    def base(key: str) -> float | None:
+        return _avg(daily.get((today - timedelta(days=i)).isoformat(), {}).get(key) for i in range(3, 31))
+
+    score, signals = 0, []
+    rhr, rhr_b = now("rhr"), base("rhr")
+    if rhr and rhr_b and rhr - rhr_b >= 3:
+        strong = rhr - rhr_b >= 5
+        score += 2 if strong else 1
+        signals.append(f"Resting heart rate +{rhr - rhr_b:.0f} bpm above your baseline ({rhr_b:.0f})")
+    hrv, hrv_b = now("hrv"), base("hrv")
+    if hrv and hrv_b and hrv < hrv_b * 0.92:
+        strong = hrv < hrv_b * 0.85
+        score += 2 if strong else 1
+        signals.append(f"Heart Rate Variability (HRV) {100 * (hrv / hrv_b - 1):.0f} % below your baseline ({hrv_b:.0f} ms)")
+    resp, resp_b = now("resp_avg"), base("resp_avg")
+    if resp and resp_b and resp - resp_b >= 1:
+        score += 1
+        signals.append(f"Breathing rate +{resp - resp_b:.1f} breaths/min above baseline")
+    stress, stress_b = now("stress_avg"), base("stress_avg")
+    if stress and stress_b and stress - stress_b >= 8:
+        score += 1
+        signals.append(f"All-day stress +{stress - stress_b:.0f} above baseline")
+    sleep_s, sleep_b = now("sleep_score"), base("sleep_score")
+    if sleep_s and sleep_b and sleep_s < sleep_b - 12:
+        score += 1
+        signals.append(f"Sleep score {sleep_s:.0f} vs usual {sleep_b:.0f}")
+    text = " ".join(str(notes.get((today - timedelta(days=i)).isoformat()) or "") for i in range(3)).lower()
+    words = [w for w in ILLNESS_WORDS if (f" {w}" in f" {text}")]
+    if words:
+        score += 2
+        signals.append(f"Your notes mention: {', '.join(words[:3])}")
+    physio = any(s.startswith(("Resting", "Heart Rate Variability")) for s in signals)
+    level = "high" if score >= 4 and (physio or words) else "elevated" if score >= 2 and (physio or words) else "low"
+    advice = {
+        "high": "Several signs your body is fighting something. Rest or only very easy movement; no intensity until the values are back to normal. Neck check: symptoms below the neck or fever mean no training; see a doctor if it gets worse.",
+        "elevated": "Some early warning signs. Keep today easy and short, sleep and drink well, and check again tomorrow.",
+        "low": "No signs of illness in your resting heart rate, Heart Rate Variability (HRV), breathing and stress.",
+    }[level]
+    return {"level": level, "score": score, "signals": signals, "advice": advice}
+
+
 # ---------------------------------------------------------------- summary
 
 
@@ -576,12 +825,21 @@ def build_summary(store: dict[str, Any], config: dict[str, Any], today: date, hi
         )
     events = event_status(config.get("events", []), today)
     today_rec = daily.get(today.isoformat(), {})
+    illness = illness_check(daily, store.get("notes") or {}, today)
+    if illness["level"] != "low":
+        trends["flags"].append(f"Possible illness ({illness['level']}): " + "; ".join(illness["signals"]))
+    volume = weekly_volume(activities, today, weeks=12)
+    hr = {"max": max_hr, "rest": rest_hr}
 
     return {
         "today": today.isoformat(),
-        "hr": {"max": max_hr, "rest": rest_hr},
+        "hr": hr,
         "fitness": {"current": current, "series": series_tail},
-        "weekly_volume": weekly_volume(activities, today),
+        "weekly_volume": volume,
+        "season": season_plan(events, (config.get("availability") or {}).get("weekly_hours"), volume, today),
+        "adherence": plan_adherence(store.get("coach_history") or {}, activities, today),
+        "zones": training_zones(athlete, store.get("thresholds") or {}, activities, store.get("race_predictions") or {}, hr, today),
+        "illness": illness,
         "recovery": trends,
         "events": events,
         "focus_event": focus_event(events),

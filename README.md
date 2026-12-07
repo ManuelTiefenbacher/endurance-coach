@@ -129,6 +129,20 @@ own password), so every user can start workflow runs, but nobody can decrypt ano
   sparklines for exact daily values, with min/max at the right and the average (Ø, dashed line) at the left.
 - **Mood**: tap one of the five faces (1 awful – 5 great) next to the feeling box. It is stored per day,
   shown in the *Mood · Body Battery · Stress* chart and in Compare data, and the AI relates it to your data.
+- **Ate / Drank**: two quick 1–5 ratings (1 poorly – 5 very well) of how well you ate and drank today – a rough
+  feeling, no calorie counting. Shown in the mood chart and in Compare data; the AI relates them to energy and recovery.
+- **Planned vs done** (Coach section): the last 14 days of planned sessions against your Garmin activities
+  (✓ done, ◐ partly, ✗ missed, rest), weekly completion rates and a 28-day rate. When many sessions are missed
+  the AI makes the plan more realistic.
+- **Season plan** (Events section): every week until the last race with its phase (base, build, peak, taper,
+  race, recovery), target hours derived from your `weekly_hours` (recovery week every 4th week of base/build)
+  and the hours you actually trained.
+- **Training zones** (Events section): run heart-rate and pace zones and bike power / heart-rate zones,
+  recalculated every update from your settings (`lthr_run`, `ftp_bike`), Garmin's lactate threshold / FTP,
+  race predictions or recent best efforts. The AI uses them for workout targets.
+- **Illness check**: compares the last two days with your 4-week baseline (resting heart rate up, Heart Rate
+  Variability (HRV) down, breathing rate, stress, sleep score) and scans your notes for words like "fever" or
+  "a cold". Elevated or high levels show a warning banner and the coach plans easy days or rest.
 - **Tell the coach how you feel**: type a note such as "slept badly, left calf tight" into the box under
   today's priority and press *Update coach*. The note is encrypted with your dashboard password, a run is
   triggered in the background and a progress bar shows until the new advice is loaded (~3–8 min).

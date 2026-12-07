@@ -110,7 +110,7 @@ def prune(store: dict[str, Any], today: date) -> None:
     store["activities"] = {k: a for k, a in store.get("activities", {}).items() if a.get("date", "") >= cutoff}
     hist_cut = (today - timedelta(days=COACH_HISTORY_DAYS)).isoformat()
     store["coach_history"] = {d: v for d, v in store.get("coach_history", {}).items() if d >= hist_cut}
-    for key in ("race_prediction_history", "outlook_history"):
+    for key in ("race_prediction_history", "outlook_history", "mood", "fuel"):
         store[key] = {d: v for d, v in store.get(key, {}).items() if d >= cutoff}
 
 
@@ -322,18 +322,21 @@ def run_user(user: User, args: argparse.Namespace) -> int:
         if not args.no_sync and not args.chat_enc.strip() and not args.garmin_enc.strip():  # answered from stored data
             sync_garmin(store, args.days, today, user)
 
-    note, mood = args.note.strip(), args.mood
+    note, mood, fuel = args.note.strip(), args.mood, {}
     if args.note_enc.strip():
         try:
             sent = crypto.decrypt_json(json.loads(args.note_enc), password)
             note = str(sent.get("note") or "").strip() or note
             mood = parse_mood(sent.get("mood")) or mood
+            fuel = {k: v for k in ("food", "drink") if (v := parse_mood(sent.get(k)))}
         except Exception as exc:  # noqa: BLE001
             log.warning("Could not decrypt the dashboard note: %s", exc)
     if note:
         store.setdefault("notes", {})[today.isoformat()] = note[:1000]
     if mood:
         store.setdefault("mood", {})[today.isoformat()] = mood
+    if fuel:  # rough self-rating 1-5 of eating and drinking today
+        store.setdefault("fuel", {}).setdefault(today.isoformat(), {}).update(fuel)
 
     if args.garmin_enc.strip():
         try:

@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from coach import crypto, metrics
-from coach.garmin import extract_activity, extract_daily
+from coach.garmin import extract_activity, extract_daily, extract_thresholds
 
 
 def test_crypto_roundtrip_and_wrong_password():
@@ -415,3 +415,67 @@ def test_users_have_separate_data_and_secrets(tmp_path, monkeypatch):
     assert pipeline.main(["--demo", "--no-ai", "--today", "2026-12-06", "--site", str(site)]) == 0  # daily run: everyone
     assert crypto.load_encrypted(site / "u" / "max" / "store.enc", "pw-max")["config"]["user"] == "max"
     assert pipeline.main(["--demo", "--no-ai", "--user", "nobody"]) == 2
+
+
+def _base_daily(today, days=30, **over):
+    from datetime import timedelta
+    d = {}
+    for i in range(days):
+        d[(today - timedelta(days=i)).isoformat()] = {"rhr": 48, "hrv": 70, "resp_avg": 14.0, "stress_avg": 25, "sleep_score": 80}
+    for i in range(2):
+        d[(today - timedelta(days=i)).isoformat()].update(over)
+    return d
+
+
+def test_illness_check_flags_rhr_up_and_hrv_down_but_not_cold_weather():
+    today = date(2026, 12, 7)
+    high = metrics.illness_check(_base_daily(today, rhr=55, hrv=55, resp_avg=15.5), {}, today)
+    assert high["level"] == "high" and any("Resting heart rate" in s for s in high["signals"])
+    calm = metrics.illness_check(_base_daily(today), {today.isoformat(): "Long run in cold weather, felt great"}, today)
+    assert calm["level"] == "low"
+    noted = metrics.illness_check(_base_daily(today, rhr=52), {today.isoformat(): "I think I caught a cold"}, today)
+    assert noted["level"] in ("elevated", "high")
+
+
+def test_plan_adherence_hit_partial_missed_and_rest():
+    today = date(2026, 12, 7)
+    plan = lambda d, sport, mins: {"today": {"date": d, "sport": sport, "title": sport, "duration_min": mins}}
+    hist = {"2026-12-03": plan("2026-12-03", "run", 60), "2026-12-04": plan("2026-12-04", "bike", 90),
+            "2026-12-05": plan("2026-12-05", "swim", 45), "2026-12-06": plan("2026-12-06", "rest", 0)}
+    acts = [{"date": "2026-12-03", "sport": "run", "duration_min": 62}, {"date": "2026-12-04", "sport": "bike", "duration_min": 40}]
+    adh = metrics.plan_adherence(hist, acts, today, days=7)
+    status = {r["date"]: r["status"] for r in adh["days"]}
+    assert status == {"2026-12-03": "hit", "2026-12-04": "partial", "2026-12-05": "missed", "2026-12-06": "rest"}
+    assert adh["rate"] == round(100 * 2.5 / 4)
+
+
+def test_training_zones_from_garmin_thresholds_and_ride_power():
+    today = date(2026, 12, 7)
+    rides = [{"date": "2026-12-01", "sport": "bike", "duration_min": 60, "norm_power": 260}]
+    z = metrics.training_zones({}, {"lthr_run": 170, "lt_speed_mps": 4.0}, rides, {}, {"max": 190, "rest": 48}, today)
+    assert z["run"]["lthr"] == 170 and z["run"]["hr"][1] == {"zone": "Z2", "name": "Endurance", "lo": 144, "hi": 152}
+    assert z["run"]["threshold_pace"] == "4:10"
+    assert z["bike"]["ftp"] == 247 and z["bike"]["power"][1]["hi"] == round(0.75 * 247)
+    assert metrics.training_zones({"lthr_run": 160}, {"lthr_run": 170}, [], {}, {"max": 190}, today)["run"]["lthr"] == 160
+
+
+def test_extract_thresholds_handles_garmin_speed_units():
+    out = extract_thresholds({"speed_and_heart_rate": {"speed": 0.40, "heartRate": 168}}, {"functionalThresholdPower": 255})
+    assert out == {"lthr_run": 168, "lt_speed_mps": 4.0, "ftp_bike": 255}
+    assert extract_thresholds(None, None) == {}
+
+
+def test_season_plan_down_weeks_and_taper():
+    today = date(2026, 12, 7)
+    events = metrics.event_status([{"name": "Marathon", "date": "2027-04-12", "sport": "run", "distance": "marathon", "priority": "A"}], today)
+    season = metrics.season_plan(events, 8, [], today)
+    weeks = season["weeks"]
+    assert sum(w["current"] for w in weeks) == 1
+    downs = [w for w in weeks if w["down_week"]]
+    assert downs and all(w["phase"] in ("base", "build") and w["target_h"] < 8 for w in downs)
+    # the week before a new phase is a recovery week, and down weeks don't move as time passes
+    later = metrics.season_plan(metrics.event_status([{"name": "Marathon", "date": "2027-04-12", "sport": "run", "distance": "marathon", "priority": "A"}], date(2026, 12, 21)), 8, [], date(2026, 12, 21))
+    assert {w["week"] for w in later["weeks"] if w["down_week"]} <= {w["week"] for w in downs}
+    race = next(w for w in weeks if w["phase"] == "race")
+    assert race["target_h"] < min(w["target_h"] for w in weeks if w["phase"] == "taper")
+

@@ -430,3 +430,50 @@ dialog.modal::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(2px);
 @media (max-width: 900px) { .fm-grid { grid-template-columns: 1fr; } }
 
 .who { font-size: .8rem; color: var(--muted); white-space: nowrap; }
+
+/* ---- food / drink check-in */
+.fuel { display: flex; align-items: center; gap: 2px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.fuel button { background: transparent; border: 1px solid transparent; color: var(--muted); min-width: 22px; padding: 3px 4px; font: 600 .8rem system-ui, sans-serif; border-radius: 6px; cursor: pointer; }
+.fuel button:hover { color: var(--text); }
+.fuel button.on { color: #0b0f14; border-color: var(--accent); }
+.fuel button.on[data-v="1"] { background: #ff6262; } .fuel button.on[data-v="2"] { background: #ff9a52; } .fuel button.on[data-v="3"] { background: #f0b445; }
+.fuel button.on[data-v="4"] { background: #8fd16a; } .fuel button.on[data-v="5"] { background: #3ecf7a; }
+.fuel.busy { pointer-events: none; opacity: .55; }
+.fuel[hidden] { display: none; }
+
+/* ---- illness banner */
+.ill-warn { border: 1px solid #a8742a; background: rgba(255, 170, 60, .1); border-radius: 10px; padding: 10px 14px; font-size: .86rem; }
+.ill-warn.ill-high { border-color: #c64545; background: rgba(255, 77, 77, .12); }
+.ill-warn b { color: #ffb257; } .ill-warn.ill-high b { color: #ff8080; }
+.ill-warn ul { margin: 4px 0; padding-left: 18px; }
+.ill-warn[hidden] { display: none; }
+
+/* ---- planned vs done */
+.sx.ad-good { color: #3ecf7a; border-color: #2fa866; } .sx.ad-warn { color: #f0b445; border-color: #a8742a; } .sx.ad-bad { color: #ff8080; border-color: #c64545; }
+#adherence-card h2 .sx { margin-left: auto; }
+.ad-grid { display: grid; grid-template-columns: repeat(14, 1fr); gap: 4px; }
+.ad-d { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 4px 2px; border-radius: 6px; background: var(--panel-2); border: 1px solid transparent; cursor: default; }
+.ad-d.today { border-color: var(--accent); }
+.ad-d b { font-size: 1rem; line-height: 1.2; }
+.ad-w { font-size: .62rem; color: var(--muted); text-transform: uppercase; }
+.ad-m { font-size: .62rem; color: var(--muted); min-height: .8rem; white-space: nowrap; }
+.ad-hit b { color: #3ecf7a; } .ad-partial b { color: #f0b445; } .ad-missed b { color: #ff6262; } .ad-extra b { color: #4cc2ff; }
+.ad-open b, .ad-rest b, .ad-none b { color: var(--muted); }
+.ad-d.ad-hit { background: rgba(62, 207, 122, .1); } .ad-d.ad-missed { background: rgba(255, 98, 98, .1); } .ad-d.ad-partial { background: rgba(240, 180, 69, .1); }
+.ad-foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; font-size: .75rem; }
+.ad-legend { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: .68rem; }
+@media (max-width: 680px) { .ad-grid { grid-template-columns: repeat(7, 1fr); } .ad-legend { margin-left: 0; } }
+
+/* ---- season plan + zones */
+.r-season { grid-template-columns: 1.4fr 1fr; align-items: start; }
+@media (max-width: 1100px) { .r-season { grid-template-columns: 1fr; } }
+#season-legend i { display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+.zn-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 14px; }
+@media (max-width: 680px) { .zn-grid { grid-template-columns: 1fr; } }
+.zn .ph { margin-top: 4px; }
+.zn .small { font-size: .68rem; margin-bottom: 2px; }
+.zn table { width: 100%; font-size: .78rem; }
+.zn td { padding: 2px 4px; border: 0; }
+.zn-v { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.zn-z { font-weight: 700; width: 26px; }
+.zn-Z1 { color: #7d8a98; } .zn-Z2 { color: #4cc2ff; } .zn-Z3 { color: #3ecf7a; } .zn-Z4 { color: #f0b445; } .zn-Z5, .zn-Z6, .zn-Z7 { color: #ff6262; }

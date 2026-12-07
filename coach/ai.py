@@ -151,7 +151,18 @@ high ATL/CTL ratio, negative TSB below about -25, or a subjective note of illnes
 - athlete_mood_last_28d is a self-rated mood (1 awful - 5 great); a low or falling mood alongside poor sleep, high \
 stress or high load is a sign of non-functional overreaching - mention it and relate it to the data when you see it.
 - Give concrete, executable workouts: warm-up, main set, cool-down with pace (min/km), HR (bpm) and/or power targets \
-derived from the athlete data (max/rest HR, LTHR, FTP, goal paces). Respect availability, rest day and constraints.
+taken from training_zones (heart-rate zones from the lactate threshold, threshold pace zones, power zones from FTP) \
+and goal paces; name the zone, e.g. "endurance zone 2 (138-146 bpm)". Respect availability, rest day and constraints.
+- athlete_fuel_last_28d is a rough self-rating of how well the athlete ate (food) and drank (drink) per day, \
+1 poorly - 5 very well; no calorie counts. Relate low values to energy, recovery, Heart Rate Variability (HRV) and \
+session quality and give practical nutrition/hydration tips when they matter.
+- illness_check compares resting heart rate, Heart Rate Variability (HRV), breathing rate, stress and notes with the \
+personal baseline. If level is "high", plan rest or only very easy movement and say why; if "elevated", keep today \
+easy and short. Apply the neck check and advise a doctor for fever or symptoms below the neck.
+- plan_adherence shows how the recent planned sessions were actually done (hit, partial, missed). If many sessions \
+are missed or cut short, make the plan more realistic (shorter or fewer sessions, keep the key ones) and mention it.
+- season_plan_next_8w gives the phase and target weekly hours for the coming weeks (incl. down weeks); keep the \
+plan's weekly volume close to that target unless recovery signals say otherwise.
 - race_outlook.phase_focus: what matters in the event's current phase apart from pace/HR, personalised to my \
 data (e.g. weak sleep -> sleep routine, low strength frequency -> strength). Use events[].phase_guide as a starting point.
 - Be honest about whether goals look realistic given current fitness and race predictions.
@@ -222,6 +233,15 @@ def _compact_activities(activities: dict[str, dict], today: date, days: int) -> 
     return [{k: a[k] for k in keep if k in a} for a in acts]
 
 
+def _compact_adherence(adh: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not adh:
+        return None
+    return {"completion_rate_pct": adh.get("rate"), "weeks": adh.get("weeks"),
+            "last_14d": [{"date": r["date"], "status": r["status"], "planned": (r.get("planned") or {}).get("title"),
+                          "planned_min": (r.get("planned") or {}).get("duration_min"),
+                          "done_min": round(sum(a.get("duration_min") or 0 for a in r["done"]))} for r in adh["days"][-14:]]}
+
+
 def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[str, Any], today: date) -> dict[str, Any]:
     preds = store.get("race_predictions") or {}
     prev = (store.get("coach_history") or {}).get((today - timedelta(days=1)).isoformat())
@@ -248,6 +268,11 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
         "activities_last_28d": _compact_activities(store.get("activities", {}), today, 28),
         "athlete_notes_last_7d": {d: n for d, n in notes.items() if d >= (today - timedelta(days=7)).isoformat()},
         "athlete_mood_last_28d": {d: m for d, m in (store.get("mood") or {}).items() if d >= (today - timedelta(days=28)).isoformat()},
+        "athlete_fuel_last_28d": {d: f for d, f in (store.get("fuel") or {}).items() if d >= (today - timedelta(days=28)).isoformat()},
+        "training_zones": summary.get("zones"),
+        "illness_check": summary.get("illness"),
+        "plan_adherence": _compact_adherence(summary.get("adherence")),
+        "season_plan_next_8w": [w for w in ((summary.get("season") or {}).get("weeks") or []) if w["week"] >= (today - timedelta(days=today.weekday())).isoformat()][:8],
         "yesterdays_plan": prev.get("plan") if isinstance(prev, dict) else None,
         "athlete_chat_last_7d": [
             {"at": c.get("at"), "question": c.get("q"), "answer": (c.get("a") or "")[:800]}
@@ -428,8 +453,12 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
     score = summary["readiness_heuristic"]
     flags = summary["recovery"]["flags"]
     status = "green" if score >= 65 and not flags else "amber" if score >= 40 else "red"
+    if (summary.get("illness") or {}).get("level") == "high":
+        status = "red"
     rest_hr, max_hr = summary["hr"]["rest"], summary["hr"]["max"]
-    z2 = f"{int(rest_hr + 0.6 * (max_hr - rest_hr))}-{int(rest_hr + 0.7 * (max_hr - rest_hr))} bpm"
+    zone2 = next((z for z in ((summary.get("zones") or {}).get("run") or {}).get("hr") or [] if z["zone"] == "Z2"), None)
+    z2 = (f"{zone2['lo']}-{zone2['hi']} bpm" if zone2 else
+          f"{int(rest_hr + 0.6 * (max_hr - rest_hr))}-{int(rest_hr + 0.7 * (max_hr - rest_hr))} bpm")
     if status == "red":
         today_w = _rest_or("rest", "Rest day", 0, "rest", "Full rest, light walk and mobility if you like.", "Recover; signals are suppressed.", today)
     elif status == "amber":

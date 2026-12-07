@@ -226,6 +226,43 @@ def extract_activity(act: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _find_number(obj: Any, *keys: str) -> float | None:
+    """First positive number under any of `keys`, searched recursively (Garmin payload shapes vary)."""
+    if isinstance(obj, dict):
+        for k in keys:
+            v = obj.get(k)
+            if isinstance(v, (int, float)) and v > 0:
+                return float(v)
+        for v in obj.values():
+            found = _find_number(v, *keys)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for v in obj:
+            found = _find_number(v, *keys)
+            if found:
+                return found
+    return None
+
+
+def extract_thresholds(lactate: Any, ftp: Any) -> dict[str, Any]:
+    """Running lactate threshold (heart rate, speed) and cycling FTP as detected by the watch."""
+    out: dict[str, Any] = {}
+    lt = lactate.get("speed_and_heart_rate") if isinstance(lactate, dict) else lactate
+    hr = _find_number(lt, "heartRate", "hearRate")
+    if hr and 100 <= hr <= 220:
+        out["lthr_run"] = int(hr)
+    speed = _find_number(lt, "speed")
+    if speed:
+        speed = speed * 10 if speed < 1.5 else speed  # Garmin reports this in 10 m/s units
+        if 1.5 <= speed <= 7:
+            out["lt_speed_mps"] = round(speed, 3)
+    watts = _find_number(ftp, "functionalThresholdPower", "ftp")
+    if watts and 50 <= watts <= 600:
+        out["ftp_bike"] = int(watts)
+    return out
+
+
 def extract_race_predictions(raw: Any) -> dict[str, Any] | None:
     entry = raw[-1] if isinstance(raw, list) and raw else raw
     if not isinstance(entry, dict):
@@ -332,6 +369,13 @@ def sync(client, store: dict[str, Any], days: int, today: date, pause: float = 0
 
     for day, weight in extract_weights(_safe(client.get_body_composition, start.isoformat(), today.isoformat())).items():
         daily.setdefault(day, {}).update(weight)
+
+    thresholds = extract_thresholds(
+        _safe(client.get_lactate_threshold) if hasattr(client, "get_lactate_threshold") else None,
+        _safe(client.get_cycling_ftp) if hasattr(client, "get_cycling_ftp") else None)
+    if thresholds:
+        store["thresholds"] = {**store.get("thresholds", {}), **thresholds}
+        log.info("thresholds: %s", thresholds)
 
     preds = extract_race_predictions(_safe(client.get_race_predictions))
     if preds:

@@ -50,6 +50,7 @@ def generate(days: int = 150, today: date | None = None, seed: int = 7) -> dict[
             "vo2max_run": round(52 + 3 * progress, 1),
             "vo2max_bike": round(50 + 2 * progress, 1),
             "training_status": "PRODUCTIVE_1",
+            "resp_avg": round(14 + rnd.uniform(-0.6, 0.6), 1),
         }
         tpl = WEEK_TEMPLATE[d.weekday()]
         if tpl and rnd.random() > 0.08:
@@ -87,5 +88,15 @@ def generate(days: int = 150, today: date | None = None, seed: int = 7) -> dict[
             ] for i in range(60, 0, -1)
         },
         "notes": {today.isoformat(): "Demo mode - synthetic data."},
+        "coach_history": {
+            (today - timedelta(days=i)).isoformat(): {
+                "headline": "Demo plan", "source": "demo",
+                "today": ({"date": (today - timedelta(days=i)).isoformat(), "sport": tpl[0], "title": tpl[3], "duration_min": tpl[1],
+                           "intensity": "easy", "structure": "", "purpose": ""} if (tpl := WEEK_TEMPLATE[(today - timedelta(days=i)).weekday()])
+                          else {"date": (today - timedelta(days=i)).isoformat(), "sport": "rest", "title": "Rest day", "duration_min": 0,
+                                "intensity": "rest", "structure": "", "purpose": ""}),
+            } for i in range(21, 0, -1)
+        },
+        "fuel": {(today - timedelta(days=i)).isoformat(): {"food": 2 + (i * 5) % 4, "drink": 2 + (i * 3 + 1) % 4} for i in range(40, -1, -1) if i % 4},
         "mood": {(today - timedelta(days=i)).isoformat(): 2 + (i * 7 + i // 5) % 4 for i in range(60, -1, -1) if i % 3},
     }

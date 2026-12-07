@@ -217,6 +217,7 @@ async function setupFeel(password) {
   }
   const enabled = dispatchOk();
   $("#feel-text").hidden = $("#feel-send").hidden = $("#mood").hidden = !enabled;
+  document.querySelectorAll("#feel .fuel").forEach((x) => { x.hidden = !enabled; });
   const link = $("#feel-link");
   const m = location.hostname.match(/^([^.]+)\.github\.io$/);
   const repo = location.pathname.split("/").filter(Boolean)[0];
@@ -251,10 +252,12 @@ $("#feel").addEventListener("submit", async (e) => {
   if (!dispatch || $("#feel-send").disabled) return;
   const note = $("#feel-text").value.trim();
   const mood = Number($("#mood .on")?.dataset.mood) || null;
+  const food = Number($('#feel .fuel[data-k="food"] .on')?.dataset.v) || null;
+  const drink = Number($('#feel .fuel[data-k="drink"] .on')?.dataset.v) || null;
   setBusy(true);
   progress(2, "Sending to the coach…", "", "feel");
   try {
-    const inputs = note || mood ? { note_enc: JSON.stringify(await encrypt({ note, mood }, session.password)) } : {};
+    const inputs = note || mood || food || drink ? { note_enc: JSON.stringify(await encrypt({ note, mood, food, drink }, session.password)) } : {};
     runJob(await startRun(inputs, { kind: "feel" }));
   } catch (ex) { feelError(ex, { kind: "feel" }); }
 });
@@ -267,6 +270,14 @@ $("#mood").addEventListener("click", (e) => {
   b.classList.toggle("on", on);
 });
 
+document.querySelectorAll("#feel .fuel").forEach((g) => g.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-v]");
+  if (!b || $("#feel-send").disabled) return;
+  const on = !b.classList.contains("on");
+  g.querySelectorAll("button").forEach((x) => x.classList.remove("on"));
+  b.classList.toggle("on", on);
+}));
+
 function setBusy(busy) {
   const off = busy || !dispatchOk();
   $("#feel-send").disabled = $("#feel-text").disabled = busy;
@@ -274,6 +285,7 @@ function setBusy(busy) {
   $("#chat").classList.toggle("busy", busy);
   document.body.classList.toggle("run-busy", busy);
   $("#mood").classList.toggle("busy", busy);
+  document.querySelectorAll("#feel .fuel").forEach((x) => x.classList.toggle("busy", busy));
   if (!busy) return;
   $("#feel-progress").hidden = false;
 }
@@ -409,10 +421,18 @@ function render(data) {
   session.data = data;
   const todayMood = (data.mood || {})[s.today];
   if (todayMood && !$("#mood .on")) $(`#mood [data-mood="${todayMood}"]`)?.classList.add("on");
+  const todayFuel = (data.fuel || {})[s.today] || {};
+  ["food", "drink"].forEach((k) => {
+    const g = $(`#feel .fuel[data-k="${k}"]`);
+    if (todayFuel[k] && g && !g.querySelector(".on")) g.querySelector(`[data-v="${todayFuel[k]}"]`)?.classList.add("on");
+  });
+  safe("illness", () => renderIllness(s.illness));
+  safe("adherence", () => renderAdherence(s.adherence, s.today));
+  safe("zones", () => renderZones(s.zones));
   safe("focus", () => renderFocus(coach));
   safe("ai warning", () => renderAiWarn(coach));
   safe("chat", () => renderChat(data));
-  safe("section summaries", () => renderSummaries(s, coach, acts, data.mood || {}));
+  safe("section summaries", () => renderSummaries(s, coach, acts, data.mood || {}, data.fuel || {}));
   safe("spotlight", () => renderSpotlight(s.events || [], coach.race_outlook || [], s.today));
   safe("coach", () => renderCoach(coach));
   safe("form", () => renderForm(s, coach));
@@ -430,19 +450,21 @@ function render(data) {
   $("#ol-more")?.addEventListener("toggle", (e) => { if (e.target.open && window.Chart) trend(); });
   lazy["sec-coach"] = () => safe("form chart", () => renderFormChart(s));
   lazy["sec-data"] = () => safe("charts", () => renderCharts(s, daily, data));
-  lazy["sec-event"] = () => { safe("prediction trend", () => renderPredTrend(data)); if ($("#ol-more")?.open) trend(); };
+  lazy["sec-event"] = () => { safe("prediction trend", () => renderPredTrend(data)); safe("season chart", () => renderSeason(s.season)); if ($("#ol-more")?.open) trend(); };
   const draw = () => Object.entries(lazy).forEach(([id, fn]) => $(`#${id}`)?.open && fn());
   window.Chart ? draw() : window.addEventListener("load", draw);
 }
 
 const lazy = {};
 
-function renderSummaries(s, coach, acts, moods) {
+function renderSummaries(s, coach, acts, moods, fuel = {}) {
   const r = coach.readiness || {};
   const pill = (t, cls = "") => `<span class="sx ${cls}">${t}</span>`;
   $("#x-coach").innerHTML = pill(`${r.score ?? "–"}`, `st-${esc(r.status || "")}`) + `<span class="sx-t">${esc(coach.headline || "")}</span>`
     + (s.form ? pill(`form · ${esc((FORM_META[s.form.state] || [s.form.state])[0])}`, `fm-${esc(s.form.state)}`) : "")
-    + (coach.today ? pill(`${esc(coach.today.sport)} · ${fmtMin(coach.today.duration_min)}`) : "");
+    + (coach.today ? pill(`${esc(coach.today.sport)} · ${fmtMin(coach.today.duration_min)}`) : "")
+    + (s.adherence?.rate != null ? pill(`plan done <b>${s.adherence.rate}%</b>`, s.adherence.rate >= 80 ? "ad-good" : s.adherence.rate >= 60 ? "ad-warn" : "ad-bad") : "")
+    + (s.illness && s.illness.level !== "low" ? pill(`🤒 illness signs · ${esc(s.illness.level)}`, "ad-bad") : "");
   const pats = coach.patterns || [], tips = coach.health_tips || [];
   $("#x-health").innerHTML = pill(`${pats.length} patterns`) + pill(`${tips.length} tips`) + `<span class="sx-t">${esc(pats[0]?.finding || tips[0]?.tip || "")}</span>`;
   const outlook = coach.race_outlook || [];
@@ -453,7 +475,8 @@ function renderSummaries(s, coach, acts, moods) {
   const m = s.recovery?.metrics || {}, f = s.fitness?.current || {};
   const mood7 = lastDays({}, 7, s.today).map((x) => moods[x.date]).filter((v) => v != null);
   const moodAvg = mood7.length ? mood7.reduce((a, b) => a + b, 0) / mood7.length : null;
-  $("#x-data").innerHTML = [["HRV", m.hrv?.d7, "ms"], ["RHR", m.rhr?.d7, ""], ["Sleep", m.sleep_h?.d7, "h", 1], ["CTL", f.ctl, ""], ["TSB", f.tsb, ""], ["Mood", moodAvg, MOOD_EMOJI[Math.round(moodAvg)] || "", 1]]
+  const avg7 = (k) => { const v = lastDays({}, 7, s.today).map((x) => fuel[x.date]?.[k]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  $("#x-data").innerHTML = [["HRV", m.hrv?.d7, "ms"], ["RHR", m.rhr?.d7, ""], ["Sleep", m.sleep_h?.d7, "h", 1], ["CTL", f.ctl, ""], ["TSB", f.tsb, ""], ["Mood", moodAvg, MOOD_EMOJI[Math.round(moodAvg)] || "", 1], ["Ate", avg7("food"), "/5", 1], ["Drank", avg7("drink"), "/5", 1]]
     .filter(([, v]) => v != null).map(([k, v, u, d]) => pill(`${k} <b>${num(v, d || 0)}</b>${u ? " " + u : ""}`)).join("");
   const wk = (s.weekly_volume || []).at(-1) || {};
   const last = acts[0];
@@ -990,12 +1013,14 @@ function renderCharts(s, daily, data = {}) {
       plugins: { valueLabels: { barTotals: true, fmt: (v) => (Math.round(v * 10) / 10).toString() } } },
   });
 
-  const moods = data.mood || {}, notes = data.notes || {};
+  const moods = data.mood || {}, notes = data.notes || {}, fuel = data.fuel || {};
   chart("chart-mood", {
     data: {
       labels: d60.map((x) => dateLabel(x.date)),
       datasets: [
         { type: "bar", label: "Mood", data: d60.map((x) => moods[x.date] ?? null), backgroundColor: d60.map((x) => MOOD_COLORS[moods[x.date]] || "transparent"), borderRadius: 2, yAxisID: "y", order: 3 },
+        { type: "line", label: "Ate (1–5)", data: d60.map((x) => fuel[x.date]?.food ?? null), borderColor: "#e58bd8", spanGaps: true, tension: .3, yAxisID: "y", pointRadius: 2 },
+        { type: "line", label: "Drank (1–5)", data: d60.map((x) => fuel[x.date]?.drink ?? null), borderColor: "#5fd4d0", spanGaps: true, tension: .3, yAxisID: "y", pointRadius: 2 },
         { type: "line", label: "Body Battery high", data: d60.map((x) => x.bb_high ?? null), borderColor: COLORS.bike, spanGaps: true, tension: .3, yAxisID: "y1" },
         { type: "line", label: "Stress avg", data: d60.map((x) => x.stress_avg ?? null), borderColor: COLORS.amber, spanGaps: true, tension: .3, yAxisID: "y1" },
       ],
@@ -1058,7 +1083,7 @@ const METRICS = [
   ["stress_avg", "Stress avg", "score", "Recovery"],
   ["sleep_h", "Sleep duration", "h", "Sleep"], ["sleep_deep_h", "Deep sleep", "h", "Sleep"], ["sleep_rem_h", "REM sleep", "h", "Sleep"],
   ["sleep_light_h", "Light sleep", "h", "Sleep"], ["sleep_score", "Sleep score", "score", "Sleep"], ["sleep_start", "Bedtime", "clock", "Sleep"],
-  ["mood", "Mood check-in (1–5)", "mood", "You"],
+  ["mood", "Mood check-in (1–5)", "mood", "You"], ["food", "Ate well (1–5)", "mood", "You"], ["drink", "Drank well (1–5)", "mood", "You"],
   ["load", "Daily load", "load", "Training"], ["ctl", "CTL fitness", "CTL/ATL/TSB", "Training"], ["atl", "ATL fatigue", "CTL/ATL/TSB", "Training"],
   ["tsb", "TSB form", "CTL/ATL/TSB", "Training"], ["h_total", "Training time", "h/day", "Training"], ["h_run", "Run time", "h/day", "Training"],
   ["h_bike", "Bike time", "h/day", "Training"], ["h_swim", "Swim time", "h/day", "Training"], ["km_run", "Run distance", "km", "Training"],
@@ -1084,6 +1109,7 @@ function buildCompare(data) {
     if (x?.sleep_light_h == null && x?.sleep_h != null) put("sleep_light_h", d, Math.max(0, x.sleep_h - (x.sleep_deep_h || 0) - (x.sleep_rem_h || 0)));
   });
   Object.entries(data.mood || {}).forEach(([d, v]) => put("mood", d, v));
+  Object.entries(data.fuel || {}).forEach(([d, v]) => { put("food", d, v?.food); put("drink", d, v?.drink); });
   (data.summary?.fitness?.series || []).forEach((x) => ["load", "ctl", "atl", "tsb"].forEach((k) => put(k, x.date, x[k])));
   Object.entries(data.race_prediction_history || {}).forEach(([d, x]) => ["marathon_s", "half_s", "10k_s", "5k_s"].forEach((k) => put(k, d, x?.[k])));
   const add = (k, d, v) => { (vals[k] ||= {})[d] = (vals[k][d] || 0) + v; };
@@ -1360,4 +1386,91 @@ function renderFormChart(s) {
     },
     options: { scales: { x: { ticks }, y: { title: { display: true, text: "CTL / ATL / TSB" } } } },
   });
+}
+
+// ------------------------------------------------------------------ illness check
+function renderIllness(ill) {
+  const el = $("#illness");
+  el.hidden = !ill || ill.level === "low";
+  if (el.hidden) return;
+  el.className = `ill-warn ill-${ill.level}`;
+  el.innerHTML = `<b>🤒 ${ill.level === "high" ? "Strong" : "Some"} signs you may be getting ill</b> ${src("script", { mini: true })}
+    <ul>${(ill.signals || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul><div>${esc(ill.advice || "")}</div>`;
+}
+
+// ------------------------------------------------------------------ planned vs done
+const AD_META = { hit: ["✓", "done as planned"], partial: ["◐", "partly done (shorter or other sport)"], missed: ["✗", "missed"],
+  open: ["○", "still open today"], rest: ["–", "rest day"], extra: ["+", "unplanned training"], none: ["·", "no plan"] };
+
+function renderAdherence(adh, todayIso) {
+  const el = $("#adherence-card");
+  el.hidden = !adh?.days?.length;
+  if (el.hidden) return;
+  const days = adh.days.slice(-14);
+  const cell = (r) => {
+    const [ic, lbl] = AD_META[r.status] || ["·", r.status];
+    const done = Math.round((r.done || []).reduce((a, x) => a + (x.duration_min || 0), 0));
+    const p = r.planned || {};
+    const tip = `${dateLabel(r.date)} · ${lbl}\nPlanned: ${p.title ? `${p.title} (${p.sport}, ${fmtMin(p.duration_min)})` : "–"}\nDone: ${(r.done || []).map((x) => `${x.name} (${fmtMin(x.duration_min)})`).join(", ") || "–"}`;
+    return `<div class="ad-d ad-${r.status}${r.date === todayIso ? " today" : ""}" title="${esc(tip)}">
+      <span class="ad-w">${new Date(r.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short" })}</span><b>${ic}</b>
+      <span class="ad-m">${p.sport && p.sport !== "rest" ? `${done}/${p.duration_min || 0}′` : done ? `${done}′` : ""}</span></div>`;
+  };
+  const weeks = (adh.weeks || []).filter((w) => w.rate != null).slice(-4);
+  const cls = (v) => (v >= 80 ? "ad-good" : v >= 60 ? "ad-warn" : "ad-bad");
+  el.innerHTML = `<h2>Planned vs done <span class="hint">last 14 days · coach plan vs Garmin</span> <b data-src="script"></b>
+      ${adh.rate != null ? `<span class="sx ${cls(adh.rate)}">${adh.rate}% done · 28 d</span>` : ""}</h2>
+    <div class="ad-grid">${days.map(cell).join("")}</div>
+    <div class="ad-foot">${weeks.map((w) => `<span class="sx ${cls(w.rate)}" title="${w.hit} done, ${w.partial} partly, ${w.missed} missed">week of ${dateLabel(w.week)} <b>${w.rate}%</b></span>`).join("")}
+      <span class="ad-legend">${["hit", "partial", "missed", "rest", "extra"].map((k) => `<span class="ad-${k}"><b>${AD_META[k][0]}</b> ${AD_META[k][1].split(" (")[0]}</span>`).join("")}</span></div>`;
+  el.querySelectorAll("[data-src]").forEach((x) => { x.outerHTML = src(x.dataset.src); });
+}
+
+// ------------------------------------------------------------------ season plan
+function renderSeason(season) {
+  const weeks = season?.weeks || [];
+  if (!weeks.length) return;
+  const col = (w) => (PHASE_META[w.phase] || [w.phase, "#56616d"])[1];
+  chart("chart-season", {
+    data: {
+      labels: weeks.map((w) => dateLabel(w.week)),
+      datasets: [
+        { type: "bar", label: "Target h", data: weeks.map((w) => w.target_h), backgroundColor: weeks.map((w) => col(w) + (w.current ? "ff" : w.down_week ? "55" : "99")),
+          borderColor: weeks.map((w) => (w.current ? "#fff" : "transparent")), borderWidth: weeks.map((w) => (w.current ? 2 : 0)), borderRadius: 2, order: 2, noLabel: true },
+        { type: "line", label: "Actual h", data: weeks.map((w) => (w.current && !w.actual_h ? null : w.actual_h ?? null)), borderColor: "#e6edf3", pointRadius: 2, order: 1 },
+      ],
+    },
+    options: {
+      scales: { x: { ticks }, y: { title: { display: true, text: "hours / week" }, beginAtZero: true } },
+      plugins: {
+        legend: { display: false }, valueLabels: { off: true },
+        tooltip: { callbacks: {
+          title: (it) => { const w = weeks[it[0].dataIndex]; return `Week of ${dateLabel(w.week)}${w.current ? " (this week)" : ""}`; },
+          afterTitle: (it) => { const w = weeks[it[0].dataIndex]; return `${(PHASE_META[w.phase] || [w.phase])[0]} · ${w.event}${w.down_week ? " · recovery week" : ""}`; },
+        } },
+      },
+    },
+  });
+  const phases = [...new Set(weeks.map((w) => w.phase))];
+  $("#season-legend").innerHTML = phases.map((p) => `<span><i style="background:${(PHASE_META[p] || [p, "#56616d"])[1]}"></i>${esc((PHASE_META[p] || [p])[0])}</span>`).join("")
+    + `<span><i style="background:#e6edf3;height:2px"></i>actual</span><span>faded = recovery week · outlined = this week · base ${season.weekly_hours} h/week</span>`;
+}
+
+// ------------------------------------------------------------------ training zones
+function renderZones(z) {
+  const el = $("#zones-card");
+  if (!z) { el.hidden = true; return; }
+  const range = (lo, hi, u = "") => (lo == null ? `< ${hi}${u}` : hi == null ? `> ${lo}${u}` : `${lo}–${hi}${u}`);
+  const pace = (f, s) => (f == null ? `faster than ${s}` : s == null ? `slower than ${f}` : `${f}–${s}`);
+  const table = (title, sub, rows, fmt) => rows?.length ? `<div class="zn"><div class="ph">${title}</div><div class="small">${sub}</div>
+    <table>${rows.map((r) => `<tr><td class="zn-z zn-${r.zone}">${r.zone}</td><td>${esc(r.name)}</td><td class="zn-v">${fmt(r)}</td></tr>`).join("")}</table></div>` : "";
+  const run = z.run || {}, bike = z.bike || {};
+  el.innerHTML = `<h2>Training zones <span class="hint">recalculated every update</span> <b data-src="script"></b></h2>
+    <div class="zn-grid">
+      ${table("Run heart rate", `Lactate threshold heart rate (LTHR) ${run.lthr ?? "–"} bpm · ${esc(run.lthr_source || "")}`, run.hr, (r) => range(r.lo, r.hi, " bpm"))}
+      ${table("Run pace /km", `Threshold pace ${esc(run.threshold_pace || "–")} · ${esc(run.pace_source || "")}`, run.pace, (r) => pace(r.fast, r.slow))}
+      ${table("Bike power", `Functional threshold power (FTP) ${bike.ftp ?? "–"} W · ${esc(bike.ftp_source || "")}`, bike.power, (r) => range(r.lo, r.hi, " W"))}
+      ${table("Bike heart rate", "Run zones × 0.95 (cycling heart rate runs lower)", bike.hr, (r) => range(r.lo, r.hi, " bpm"))}
+    </div>${z.swim?.css ? `<div class="small">Swim: critical swim speed (CSS) ${esc(z.swim.css)} /100 m</div>` : ""}`;
+  el.querySelectorAll("[data-src]").forEach((x) => { x.outerHTML = src(x.dataset.src); });
 }
