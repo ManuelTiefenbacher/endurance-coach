@@ -1,0 +1,44 @@
+# Athlete profile & goals for the dashboard login "chris".
+# NOTE: this file is committed in plain text. If your repo is public, keep it non-sensitive.
+# Leave values as null if unknown - Garmin data / sensible defaults are used instead.
+
+
+athlete:
+  name: Chris
+  sex: female             # male | female  (used for TRIMP fallback load calculation)
+  birth_year: null
+  max_hr: null           # bpm; estimated from activities if null
+  resting_hr: null       # bpm; taken from Garmin if null
+  lthr_run: null         # lactate threshold HR running (bpm)
+  ftp_bike: null         # watts
+  css_swim: null         # critical swim speed, e.g. "1:45" per 100m
+  weight_kg: null
+
+availability:
+  weekly_hours: 5        # realistic average training hours per week
+  rest_day: flexible
+  long_run_day: weekend (Saturday or Sunday)
+  long_ride_day: null
+  pool_access: false
+  indoor_trainer: false
+  strength_sessions_per_week: 2
+
+# Injuries, constraints, preferences - free text the coach should respect.
+notes: >-
+  Runner (no swim/bike). Flexible rest day; long run on the weekend.
+
+events:
+  - name: Vienna City Marathon
+    date: 2027-04-18     # verify the official date
+    sport: run
+    distance: marathon
+    goal_time: null      # e.g. "4:15:00" once a target is set
+    priority: A
+
+coach:
+  language: German
+  provider: auto             # gemini | anthropic | auto (first API key found, Gemini first); env COACH_PROVIDER
+  models:                    # tried in order when one is overloaded; override via COACH_MODEL (comma-separated)
+    gemini: [gemini-3.8-flash, gemini-4-hydrogen, gemini-3.6-flash]  # free tier (Google may use inputs to improve its products)
+    anthropic: [claude-sonnet-5-5]                                   # paid, private
+  plan_days: 7

@@ -68,6 +68,9 @@ jobs:
           GARMIN_TOKEN_KEY: ${{ secrets.GARMIN_TOKEN_KEY }}
           GARMIN_EMAIL: ${{ secrets.GARMIN_EMAIL }}
           GARMIN_PASSWORD: ${{ secrets.GARMIN_PASSWORD }}
+          DASHBOARD_PASSWORD_CHRIS: ${{ secrets.DASHBOARD_PASSWORD_CHRIS }}
+          GARMIN_TOKENS_CHRIS: ${{ secrets.GARMIN_TOKENS_CHRIS }}
+          GARMIN_TOKEN_KEY_CHRIS: ${{ secrets.GARMIN_TOKEN_KEY_CHRIS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           COACH_PROVIDER: ${{ vars.COACH_PROVIDER }}
