@@ -1318,17 +1318,17 @@ function renderForm(s, coach) {
       <div class="fm-left">
         <div class="fm-state"><span class="fm-ic">${icon}</span><div><b>${esc(label)}</b><div class="small">${esc(f.meaning)}</div></div></div>
         <div class="fm-stats">
-          ${stat(`Fitness (CTL) ${info("ctl")}`, num(f.ctl), `${sign(f.ctl_change_7d)} 7 d · ${sign(f.ctl_change_28d)} 28 d`,
+          ${stat(`Fitness (CTL) ${info("ctl")}`, num(f.ctl), `<span title="${sign(f.ctl_change_28d)} in 28 days">${sign(f.ctl_change_7d)} in 7 d</span>`,
             scale(f.ctl_change_7d, [-6, 10], [[-2, "bad"], [0.5, "warn"], [5, "good"], [8, "warn"], [10, "bad"]], "", 1))}
-          ${stat(`Fatigue (ATL) ${info("atl")}`, num(f.atl), `${atl7 == null ? "" : `${sign(f.atl - atl7)} vs 7 d ago · `}${atlRatio == null ? "" : `${Math.round(atlRatio * 100)} % of fitness`}`,
+          ${stat(`Fatigue (ATL) ${info("atl")}`, num(f.atl), `<span title="${atl7 == null ? "" : `${sign(f.atl - atl7)} vs 7 days ago`}">${atlRatio == null ? "" : `${Math.round(atlRatio * 100)} % of fitness`}</span>`,
             scale(atlRatio == null ? null : atlRatio * 100, [60, 160], [[115, "good"], [130, "warn"], [160, "bad"]], " %"))}
-          ${stat(`Form (TSB) ${info("tsb")}`, num(f.tsb), f.tsb < -25 ? "overreaching" : f.tsb < -10 ? "productive fatigue" : f.tsb > 25 ? "losing fitness" : f.tsb > 5 ? "fresh" : "neutral",
+          ${stat(`Form (TSB) ${info("tsb")}`, num(f.tsb), f.tsb < -25 ? "overreaching" : f.tsb < -10 ? "productive" : f.tsb > 25 ? "losing fitness" : f.tsb > 5 ? "fresh" : "neutral",
             scale(f.tsb, [-40, 35], [[-25, "bad"], [-10, "good"], [5, ""], [25, "good"], [35, "warn"]]))}
-          ${stat(`Load 7 d ${info("load")}`, num(f.load_7d), loadDiff == null ? "" : `${sign(loadDiff, 0)} % vs prev. week`,
+          ${stat(`Load 7 d ${info("load")}`, num(f.load_7d), loadDiff == null ? "" : `${sign(loadDiff, 0)} % vs last wk`,
             scale(loadDiff, [-50, 50], [[-30, "warn"], [15, "good"], [25, "warn"], [50, "bad"]], " %"))}
-          ${stat(`Load ratio ${info("acwr")}`, f.acwr == null ? "–" : f.acwr.toFixed(2), "sweet spot 0.8–1.3",
+          ${stat(`Load ratio ${info("acwr")}`, f.acwr == null ? "–" : f.acwr.toFixed(2), "target 0.8–1.3",
             scale(f.acwr, [0.4, 2], [[0.8, "warn"], [1.3, "good"], [1.5, "warn"], [2, "bad"]], "", 1))}
-          ${f.hrv_vs_baseline_pct != null ? stat(`HRV ${info("hrv")}`, `${sign(f.hrv_vs_baseline_pct)} %`, "7 d vs baseline",
+          ${f.hrv_vs_baseline_pct != null ? stat(`HRV ${info("hrv")}`, `${sign(f.hrv_vs_baseline_pct)} %`, "vs baseline",
             scale(f.hrv_vs_baseline_pct, [-20, 15], [[-7, "bad"], [-2, "warn"], [15, "good"]], " %")) : ""}
           ${f.sleep_h_7d != null ? stat("Sleep", `${num(f.sleep_h_7d, 1)} h`, "Ø 7 d",
             scale(f.sleep_h_7d, [5, 9.5], [[7, "bad"], [7.5, "warn"], [9.5, "good"]], " h", 1)) : ""}
