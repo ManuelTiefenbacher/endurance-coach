@@ -1293,6 +1293,8 @@ function renderForm(s, coach) {
   const [label, col, icon] = FORM_META[f.state] || [f.state, "#8a96a3", "•"];
   const sign = (v, d = 1) => (v == null ? "–" : `${v > 0 ? "+" : ""}${Number(v).toFixed(d)}`);
   const cls = (v, good) => (v == null || v === 0 ? "" : (v > 0) === good ? "good" : "bad");
+  const fs = s.fitness?.series || [];
+  const atl7 = fs.length > 7 ? fs[fs.length - 8].atl : null;
   const loadDiff = f.load_prev_7d ? Math.round((f.load_7d / f.load_prev_7d - 1) * 100) : null;
   const stat = (k, v, sub, c = "") => `<div class="fm-s"><span class="muted">${k}</span><b class="${c}">${v}</b><span class="small muted">${sub}</span></div>`;
   const ai = coach.form || {};
@@ -1304,8 +1306,9 @@ function renderForm(s, coach) {
       <div class="fm-left">
         <div class="fm-state"><span class="fm-ic">${icon}</span><div><b>${esc(label)}</b><div class="small">${esc(f.meaning)}</div></div></div>
         <div class="fm-stats">
-          ${stat(`Fitness ${info("ctl")}`, sign(f.ctl_change_7d), `CTL ${num(f.ctl)} · 7 d (${sign(f.ctl_change_28d)} 28 d)`, cls(f.ctl_change_7d, true))}
-          ${stat(`Form ${info("tsb")}`, num(f.tsb), f.tsb < -25 ? "overreaching" : f.tsb < -10 ? "productive fatigue" : f.tsb > 5 ? "fresh" : "neutral", f.tsb < -25 ? "bad" : f.tsb > 5 ? "good" : "")}
+          ${stat(`Fitness (CTL) ${info("ctl")}`, num(f.ctl), `<span class="${cls(f.ctl_change_7d, true)}">${sign(f.ctl_change_7d)}</span> 7 d · ${sign(f.ctl_change_28d)} 28 d`)}
+          ${stat(`Fatigue (ATL) ${info("atl")}`, num(f.atl), atl7 == null ? "" : `${sign(f.atl - atl7)} vs 7 d ago`, f.atl > f.ctl * 1.3 ? "bad" : "")}
+          ${stat(`Form (TSB) ${info("tsb")}`, num(f.tsb), f.tsb < -25 ? "overreaching" : f.tsb < -10 ? "productive fatigue" : f.tsb > 5 ? "fresh" : "neutral", f.tsb < -25 ? "bad" : f.tsb > 5 ? "good" : "")}
           ${stat(`Load 7 d ${info("load")}`, num(f.load_7d), loadDiff == null ? "" : `${sign(loadDiff, 0)} % vs prev. week`, loadDiff > 15 ? "bad" : "")}
           ${stat(`Load ratio ${info("acwr")}`, f.acwr == null ? "–" : f.acwr.toFixed(2), "sweet spot 0.8–1.3", f.acwr == null ? "" : f.acwr > 1.5 ? "bad" : f.acwr >= 0.8 && f.acwr <= 1.3 ? "good" : "")}
           ${f.hrv_vs_baseline_pct != null ? stat(`HRV ${info("hrv")}`, `${sign(f.hrv_vs_baseline_pct)} %`, "7 d vs baseline", f.hrv_vs_baseline_pct < -7 ? "bad" : f.hrv_vs_baseline_pct >= 0 ? "good" : "") : ""}
