@@ -102,7 +102,16 @@ The workflow is capped at 25 minutes (20 for the sync/coach step); the AI gets a
 - **Tell the coach how you feel**: type a note such as "slept badly, left calf tight" into the box under
   today's priority and press *Update coach*. The note is encrypted with your dashboard password, a run is
   triggered in the background and a progress bar shows until the new advice is loaded (~3–8 min).
-  Without `DISPATCH_TOKEN` a link to *Run workflow* on GitHub is shown instead.
+  Without `DISPATCH_TOKEN` a link to *Run workflow* on GitHub is shown instead. Reloading the page
+  (or opening it while a scheduled run is busy) resumes the progress bar; brief connection problems are
+  retried. If the AI fails (overloaded, quota, timeout) you get the reason, and an orange banner stays
+  above the Coach section as long as the advice shown is rule-based.
+- **💬 Ask the coach** (bottom-right): ask situational questions such as "I cannot train today – what
+  should I focus on?", "I want to do a long run instead of the planned workout" or "I cannot train
+  tomorrow – what should I do today?". The question is encrypted and answered in a short run (no Garmin
+  sync, ~2–4 min) using your current data and today's plan, often with concrete replacement sessions.
+  The official plan and priorities are not changed; the conversation is stored (last 100) and the AI
+  takes the last 7 days of it into account in the next daily update.
 - Edit `config/athlete.yaml` for max HR, LTHR, FTP, CSS, weekly hours, rest day, injuries, and events.
   The more you fill in, the more precise the workout targets.
 
@@ -115,7 +124,7 @@ $env:DASHBOARD_PASSWORD = "demo"
 .\.venv\Scripts\python -m pytest -q
 ```
 
-Pipeline options: `--days N` (re-sync window), `--note "..."`, `--note-enc '<envelope json>'`, `--mood 1-5`, `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
+Pipeline options: `--days N` (re-sync window), `--note "..."`, `--note-enc '<envelope json>'`, `--mood 1-5`, `--chat-enc '<envelope json>'` (answer a chat question only), `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
 
 ## Notes and limitations
 

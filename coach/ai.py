@@ -146,7 +146,31 @@ over the next days (e.g. nailing the key session, an early night, fuelling, a tr
 that weekday, stress by hour of day, bedtime, HRV after hard days) plus the daily data to describe recurring patterns \
 with numbers and sample size, the likely cause and a concrete fix. Only report what the data supports.
 - You are not a doctor: for chest pain, dizziness, persistent pain or illness symptoms, advise seeing a physician.
+- athlete_chat_last_7d: questions the athlete asked you in the chat and your answers. Respect constraints \
+mentioned there (e.g. could not train on a day, swapped or moved a session) when planning.
 - Keep text concise and practical. Write in the requested language."""
+
+CHAT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answer": {"type": "string", "description": "Direct, practical answer (max ~180 words). Plain text; '- ' for bullets."},
+        "sessions": {
+            "type": "array", "items": WORKOUT_SCHEMA,
+            "description": "0-3 concrete sessions you suggest instead (dated); empty if no session change is needed",
+        },
+    },
+    "required": ["answer", "sessions"],
+    "additionalProperties": False,
+}
+
+CHAT_RULES = """
+
+Chat mode: the athlete asks you a question about the current situation, e.g. they cannot train today, want to do a \
+different session, or must move training. current_coach is the plan you gave this morning (today, today_alternative, \
+plan, today_focus, readiness); chat_history is the earlier conversation. Answer the question specifically with their \
+current data and plan, give a concrete alternative (put changed workouts with dates and targets into `sessions`) and \
+explain briefly how it keeps the week and the goals on track. The official plan is NOT changed by your answer - it is \
+saved and considered in the next daily update. Do not repeat the whole plan."""
 
 
 def _compact_daily(daily: dict[str, dict], today: date, days: int) -> list[dict[str, Any]]:
@@ -196,6 +220,10 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
         "athlete_notes_last_7d": {d: n for d, n in notes.items() if d >= (today - timedelta(days=7)).isoformat()},
         "athlete_mood_last_28d": {d: m for d, m in (store.get("mood") or {}).items() if d >= (today - timedelta(days=28)).isoformat()},
         "yesterdays_plan": prev.get("plan") if isinstance(prev, dict) else None,
+        "athlete_chat_last_7d": [
+            {"at": c.get("at"), "question": c.get("q"), "answer": (c.get("a") or "")[:800]}
+            for c in store.get("chat") or [] if (c.get("at") or "") >= (today - timedelta(days=7)).isoformat() and c.get("a")
+        ],
     }
 
 
@@ -209,6 +237,7 @@ AI_ROUNDS = 3
 AI_RETRY_WAIT_S = 60
 AI_REQUEST_TIMEOUT_S = 150
 AI_BUDGET_S = 12 * 60  # total time for all AI attempts; then the rule-based coach takes over
+CHAT_BUDGET_S = 6 * 60
 
 
 def _is_transient(exc: Exception) -> bool:
@@ -236,21 +265,38 @@ def _strip_key(schema: Any, key: str) -> Any:
     return schema
 
 
-def _ask_anthropic(model: str, user_msg: str) -> str:
+def describe_error(exc: BaseException) -> str:
+    """Short, user-facing reason why the AI did not answer."""
+    budget = isinstance(exc, TimeoutError) and "budget" in str(exc)
+    cause = exc.__cause__ if budget and exc.__cause__ else exc
+    status = getattr(cause, "status_code", None) or getattr(cause, "status", None)
+    text = str(cause).lower()
+    if status == 429 or "rate limit" in text or "quota" in text:
+        msg = "The free AI quota is used up (rate limit). Try again later, or enable billing for the Gemini key."
+    elif status in (500, 502, 503, 504, 529) or "high demand" in text or "overloaded" in text or "unavailable" in text:
+        msg = "The AI models are overloaded right now (free tier). Try again in a while."
+    elif "timed out" in text or "timeout" in text:
+        msg = "The AI did not answer in time."
+    else:
+        msg = f"{type(cause).__name__}: {str(cause)[:160]}"
+    return msg + (" All models were tried until the time limit." if budget else "")
+
+
+def _ask_anthropic(model: str, user_msg: str, system: str = SYSTEM_PROMPT, schema: dict | None = None) -> str:
     import anthropic
 
     response = anthropic.Anthropic().messages.create(
         model=model,
         max_tokens=16000,
         timeout=AI_REQUEST_TIMEOUT_S,
-        system=SYSTEM_PROMPT,
+        system=system,
         messages=[{"role": "user", "content": user_msg}],
-        output_config={"format": {"type": "json_schema", "schema": COACH_SCHEMA}},
+        output_config={"format": {"type": "json_schema", "schema": schema or COACH_SCHEMA}},
     )
     return "".join(block.text for block in response.content if getattr(block, "type", "") == "text")
 
 
-def _ask_gemini(model: str, user_msg: str) -> str:
+def _ask_gemini(model: str, user_msg: str, system: str = SYSTEM_PROMPT, schema: dict | None = None) -> str:
     from google import genai
     from google.genai import types
 
@@ -263,10 +309,10 @@ def _ask_gemini(model: str, user_msg: str) -> str:
     )
     interaction = client.interactions.create(
         model=model,
-        system_instruction=SYSTEM_PROMPT,
+        system_instruction=system,
         input=user_msg,
         response_format={"type": "text", "mime_type": "application/json",
-                          "schema": _strip_key(COACH_SCHEMA, "additionalProperties")},
+                          "schema": _strip_key(schema or COACH_SCHEMA, "additionalProperties")},
         store=False,
     )
     return interaction.output_text
@@ -285,16 +331,27 @@ def ai_coach(context: dict[str, Any], config: dict[str, Any], provider: str) -> 
         f"says otherwise. Include recurring patterns you detect, health tips (sleep, nutrition, recovery, stress) "
         f"tailored to the data, warnings if any, and an outlook for each upcoming event. Language: {language}."
     )
+    return _ask_with_failover(user_msg, config, provider, SYSTEM_PROMPT, COACH_SCHEMA, AI_BUDGET_S)
+
+
+def ai_chat(context: dict[str, Any], question: str, config: dict[str, Any], provider: str) -> dict[str, Any]:
+    language = config.get("coach", {}).get("language", "English")
+    user_msg = (f"My current data and today's plan as JSON:\n\n{json.dumps(context, ensure_ascii=False, default=str)}\n\n"
+                f"My question: {question}\n\nLanguage: {language}.")
+    return _ask_with_failover(user_msg, config, provider, SYSTEM_PROMPT + CHAT_RULES, CHAT_SCHEMA, CHAT_BUDGET_S)
+
+
+def _ask_with_failover(user_msg: str, config: dict[str, Any], provider: str, system: str, schema: dict, budget: float) -> dict[str, Any]:
     ask = _ask_gemini if provider == "gemini" else _ask_anthropic
     models = model_chain(config, provider)
     last_exc: Exception | None = None
-    deadline = time.monotonic() + AI_BUDGET_S
+    deadline = time.monotonic() + budget
     for round_no in range(1, AI_ROUNDS + 1):
         for model in models:
             if time.monotonic() > deadline:
-                raise TimeoutError(f"AI time budget of {AI_BUDGET_S}s exhausted") from last_exc
+                raise TimeoutError(f"AI time budget of {budget:.0f}s exhausted") from last_exc
             try:
-                result = json.loads(ask(model, user_msg))
+                result = json.loads(ask(model, user_msg, system, schema))
                 result["source"] = model
                 return result
             except Exception as exc:  # noqa: BLE001

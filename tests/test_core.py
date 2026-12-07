@@ -225,7 +225,7 @@ def test_ai_coach_retries_transient_errors(monkeypatch):
 
     calls = []
 
-    def flaky(model, msg):
+    def flaky(model, msg, *rest):
         calls.append(model)
         if len(calls) < 3:
             raise RuntimeError("503 model is currently experiencing high demand")
@@ -235,7 +235,7 @@ def test_ai_coach_retries_transient_errors(monkeypatch):
     monkeypatch.setattr(ai.time, "sleep", lambda s: None)
     assert ai.ai_coach({"today": "x", "weekday": "y"}, {}, "gemini")["headline"] == "ok" and len(calls) == 3
 
-    monkeypatch.setattr(ai, "_ask_gemini", lambda m, u: (_ for _ in ()).throw(ValueError("bad schema")))
+    monkeypatch.setattr(ai, "_ask_gemini", lambda m, u, *r: (_ for _ in ()).throw(ValueError("bad schema")))
     try:
         ai.ai_coach({"today": "x", "weekday": "y"}, {}, "gemini")
         raise AssertionError("expected ValueError")
@@ -297,3 +297,39 @@ def test_ai_coach_respects_time_budget(monkeypatch):
     with pytest.raises(TimeoutError):
         ai.ai_coach({"today": "2026-12-06", "weekday": "Sunday"}, {}, "gemini")
     assert not calls
+
+def test_describe_error_is_user_friendly():
+    from coach import ai
+
+    assert "overloaded" in ai.describe_error(RuntimeError("503 UNAVAILABLE high demand"))
+    assert "quota" in ai.describe_error(RuntimeError("429 RESOURCE_EXHAUSTED quota"))
+    try:
+        try:
+            raise RuntimeError("503 high demand")
+        except RuntimeError as inner:
+            raise TimeoutError("AI time budget of 60s exhausted") from inner
+    except TimeoutError as exc:
+        msg = ai.describe_error(exc)
+    assert "overloaded" in msg and "time limit" in msg
+
+
+def test_chat_answer_is_stored_and_plan_unchanged(monkeypatch):
+    from coach import ai, pipeline
+
+    seen = {}
+
+    def fake_chat(context, question, config, provider):
+        seen.update(context=context, question=question)
+        return {"answer": "Do a 20 min easy run.", "sessions": [], "source": "gemini-x"}
+
+    monkeypatch.setattr(ai, "select_provider", lambda c: "gemini")
+    monkeypatch.setattr(ai, "ai_chat", fake_chat)
+    coach = {"today": {"title": "Intervals"}, "plan": [{"title": "Long run"}]}
+    store = {"coach": coach, "summary": {}, "chat": []}
+    entry = pipeline.answer_chat(store, {}, date(2026, 5, 4), {"q": "I cannot train today", "id": "c1"}, use_ai=True)
+    assert entry["a"].startswith("Do a") and entry["error"] is None and store["chat"][-1]["id"] == "c1"
+    assert seen["context"]["current_coach"]["today"]["title"] == "Intervals" and store["coach"] is coach
+
+    monkeypatch.setattr(ai, "ai_chat", lambda *a: (_ for _ in ()).throw(RuntimeError("429 quota")))
+    entry = pipeline.answer_chat(store, {}, date(2026, 5, 4), {"q": "again", "id": "c2"}, use_ai=True)
+    assert entry["a"] is None and "quota" in entry["error"] and len(store["chat"]) == 2

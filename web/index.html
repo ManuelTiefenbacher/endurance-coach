@@ -46,7 +46,9 @@
       </div>
     </form>
 
-    <details class="sec" id="sec-coach">
+    <div id="ai-warn" class="ai-warn" hidden></div>
+
+    <details class="sec" id="sec-coach" open>
       <summary><span class="sec-t">Coach</span><span class="sec-x" id="x-coach"></span></summary>
       <div class="sec-b">
         <section class="row r-top">
@@ -107,6 +109,21 @@
         </article>
       </div>
     </details>
+    <button id="chat-open" class="chat-open" type="button" title="Ask the coach a question">💬 Ask the coach <span id="chat-count"></span></button>
+    <aside id="chat" class="chat" hidden aria-label="Ask the coach">
+      <header><b>💬 Ask the coach</b><span class="muted small">answers in 2–4 min · plan stays unchanged</span><button id="chat-close" class="btn ghost" type="button" title="Close">✕</button></header>
+      <div id="chat-log" class="chat-log"></div>
+      <div id="chat-chips" class="chat-chips"></div>
+      <p id="chat-off" class="muted small" hidden>The chat needs the DISPATCH_TOKEN secret (see README).</p>
+      <form id="chat-form" class="chat-form">
+        <textarea id="chat-text" rows="2" maxlength="2000" placeholder="e.g. I cannot train tomorrow – what should I do today?"></textarea>
+        <button id="chat-send" class="btn" type="submit">Send</button>
+      </form>
+      <div id="chat-progress" class="feel-progress" hidden>
+        <div class="fp-bar"><i></i></div>
+        <div class="fp-l"><span id="cp-step">Starting…</span><span id="cp-time"></span></div>
+      </div>
+    </aside>
   </main>
 
   <dialog id="zoom" class="modal">

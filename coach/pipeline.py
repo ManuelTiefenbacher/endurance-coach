@@ -111,15 +111,45 @@ def sync_garmin(store: dict[str, Any], days: int | None, today: date) -> None:
 
 def run_coach(store: dict[str, Any], summary: dict[str, Any], config: dict[str, Any], today: date, use_ai: bool) -> dict[str, Any]:
     if not use_ai:
-        return ai.fallback_coach(summary, today, "disabled")
+        return {**ai.fallback_coach(summary, today, "disabled"), "ai_error": "The AI was switched off for this run (no_ai)."}
     provider = ai.select_provider(config)
     if not provider:
-        return ai.fallback_coach(summary, today, "no GEMINI_API_KEY / ANTHROPIC_API_KEY")
+        return {**ai.fallback_coach(summary, today, "no GEMINI_API_KEY / ANTHROPIC_API_KEY"),
+                "ai_error": "No AI is configured (GEMINI_API_KEY / ANTHROPIC_API_KEY secret missing)."}
     try:
         return ai.ai_coach(ai.build_context(store, summary, config, today), config, provider)
     except Exception as exc:  # noqa: BLE001
         log.exception("AI coach failed")
-        return ai.fallback_coach(summary, today, type(exc).__name__)
+        return {**ai.fallback_coach(summary, today, type(exc).__name__), "ai_error": ai.describe_error(exc)}
+
+
+CHAT_KEEP = 100
+
+
+def answer_chat(store: dict[str, Any], config: dict[str, Any], today: date, sent: dict[str, Any], use_ai: bool) -> dict[str, Any]:
+    """Answer a dashboard chat question; the answer is stored but the daily plan stays untouched."""
+    question = str(sent.get("q") or "").strip()[:2000]
+    entry: dict[str, Any] = {"id": str(sent.get("id") or "")[:40], "at": datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds"),
+                             "q": question, "a": None, "sessions": [], "source": None, "error": None}
+    provider = ai.select_provider(config) if use_ai else None
+    if not question:
+        entry["error"] = "Empty question."
+    elif not provider:
+        entry["error"] = "No AI is configured (GEMINI_API_KEY / ANTHROPIC_API_KEY)." if use_ai else "AI disabled for this run."
+    else:
+        summary = store.get("summary") or metrics.build_summary(store, config, today)
+        context = ai.build_context(store, summary, config, today)
+        coach = store.get("coach") or {}
+        context["current_coach"] = {k: coach.get(k) for k in ("readiness", "today_focus", "today", "today_alternative", "plan", "warnings")}
+        context["chat_history"] = [{"q": c.get("q"), "a": c.get("a")} for c in (store.get("chat") or [])[-8:] if c.get("a")]
+        try:
+            result = ai.ai_chat(context, question, config, provider)
+            entry.update(a=str(result.get("answer") or ""), sessions=result.get("sessions") or [], source=result.get("source"))
+        except Exception as exc:  # noqa: BLE001
+            log.exception("AI chat failed")
+            entry["error"] = ai.describe_error(exc)
+    store["chat"] = [*(store.get("chat") or []), entry][-CHAT_KEEP:]
+    return entry
 
 
 def build_site(site_dir: Path, store_path: Path, password: str | None = None) -> None:
@@ -149,6 +179,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--days", type=int, help="days to (re)sync; default 3, or 120 on first run")
     parser.add_argument("--note", default="", help="how you feel today - passed to the AI coach")
     parser.add_argument("--note-enc", default="", help="note/mood encrypted by the dashboard (JSON envelope)")
+    parser.add_argument("--chat-enc", default="", help="chat question encrypted by the dashboard (answer only, no sync)")
     parser.add_argument("--mood", type=int, choices=range(1, 6), help="self-rated mood 1 (awful) - 5 (great)")
     parser.add_argument("--no-ai", action="store_true", help="skip the AI, use rule-based advice")
     parser.add_argument("--no-sync", action="store_true", help="skip Garmin sync, recompute from stored data")
@@ -173,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         store = demo.generate(today=today)
     else:
         store = crypto.load_encrypted(STORE_PATH, password, default={}) or {}
-        if not args.no_sync:
+        if not args.no_sync and not args.chat_enc.strip():  # chat questions are answered from the stored data
             sync_garmin(store, args.days, today)
 
     note, mood = args.note.strip(), args.mood
@@ -188,6 +219,20 @@ def main(argv: list[str] | None = None) -> int:
         store.setdefault("notes", {})[today.isoformat()] = note[:1000]
     if mood:
         store.setdefault("mood", {})[today.isoformat()] = mood
+
+    if args.chat_enc.strip():
+        try:
+            sent = crypto.decrypt_json(json.loads(args.chat_enc), password)
+        except Exception as exc:  # noqa: BLE001
+            log.error("Could not decrypt the chat question: %s", exc)
+            return 1
+        entry = answer_chat(store, config, today, sent, use_ai=not args.no_ai)
+        log.info("Chat answered (source: %s, error: %s)", entry["source"], entry["error"])
+        store["updated_at"] = entry["at"]
+        crypto.save_encrypted(store_path, store, password)
+        if args.site:
+            build_site(args.site, store_path, password)
+        return 0
 
     summary = metrics.build_summary(store, config, today)
     result = run_coach(store, summary, config, today, use_ai=not args.no_ai)

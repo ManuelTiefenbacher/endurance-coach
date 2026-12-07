@@ -13,6 +13,10 @@ on:
         description: "Encrypted note (set by the dashboard, leave empty)"
         required: false
         default: ""
+      chat_enc:
+        description: "Encrypted chat question (set by the dashboard, leave empty)"
+        required: false
+        default: ""
       days:
         description: "Days to re-sync from Garmin (empty = 3, or 120 on first run)"
         required: false
@@ -60,11 +64,13 @@ jobs:
           DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
           NOTE: ${{ inputs.note }}
           NOTE_ENC: ${{ inputs.note_enc }}
+          CHAT_ENC: ${{ inputs.chat_enc }}
           DAYS: ${{ inputs.days }}
           NO_AI: ${{ inputs.no_ai }}
         run: |
           args=(--site _site --note "$NOTE")
           [ -n "$NOTE_ENC" ] && args+=(--note-enc "$NOTE_ENC")
+          [ -n "$CHAT_ENC" ] && args+=(--chat-enc "$CHAT_ENC")
           [ -n "$DAYS" ] && args+=(--days "$DAYS")
           [ "$NO_AI" = "true" ] && args+=(--no-ai)
           python -m coach.pipeline "${args[@]}"

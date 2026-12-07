@@ -171,6 +171,31 @@ const gh = (path, opt = {}) => fetch(`https://api.github.com/repos/${dispatch.re
   headers: { Authorization: `Bearer ${dispatch.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
 });
 
+const RUN_MAX_MS = 40 * 60000;  // the workflow is killed after 35 min, so older jobs are stale
+let unloading = false;
+window.addEventListener("pagehide", () => { unloading = true; });
+window.addEventListener("beforeunload", () => { unloading = true; });
+
+const loadJob = () => { try { return JSON.parse(localStorage.getItem(RUN_KEY)); } catch { return null; } };
+const saveJob = (job) => localStorage.setItem(RUN_KEY, JSON.stringify(job));
+const clearJob = () => localStorage.removeItem(RUN_KEY);
+const dispatchOk = () => Boolean(dispatch && dispatch.token && dispatch.repo);
+
+// GitHub API GET with retries: a reload, flaky Wi-Fi or a GitHub hiccup must not lose the running job.
+async function ghJson(path, job) {
+  for (let wait = 3000; ; wait = Math.min(wait * 2, 30000)) {
+    let res = null, err = null;
+    try { res = await gh(path); } catch (ex) { err = ex; }
+    if (unloading) throw Object.assign(new Error("page unloading"), { silent: true });
+    if (res && res.ok) return res.json();
+    if (res && [401, 403, 404].includes(res.status)) throw new Error(`GitHub refused the request (${res.status}). Is the DISPATCH_TOKEN still valid?`);
+    if (!job) throw err || new Error(`GitHub API error ${res.status}`);
+    if (Date.now() - job.sentAt > RUN_MAX_MS) throw new Error(`Lost the connection to GitHub (${err ? err.message : res.status}).`);
+    $(`#${job.kind === "chat" ? "cp" : "fp"}-step`).textContent = "Connection problem – retrying…";
+    await sleep(wait);
+  }
+}
+
 async function setupFeel(password) {
   if (dispatch === null) {
     try {
@@ -178,15 +203,35 @@ async function setupFeel(password) {
       dispatch = r.ok ? await decrypt(await r.json(), password) : false;
     } catch { dispatch = false; }
   }
-  const enabled = Boolean(dispatch && dispatch.token && dispatch.repo);
+  const enabled = dispatchOk();
   $("#feel-text").hidden = $("#feel-send").hidden = $("#mood").hidden = !enabled;
   const link = $("#feel-link");
   const m = location.hostname.match(/^([^.]+)\.github\.io$/);
   const repo = location.pathname.split("/").filter(Boolean)[0];
   link.hidden = enabled || !(m && repo);
   if (!link.hidden) { link.href = `https://github.com/${m[1]}/${repo}/actions/workflows/daily.yml`; link.textContent = "Log feeling / sync on GitHub"; }
-  const pending = sessionStorage.getItem(RUN_KEY);
-  if (enabled && pending) trackRun(JSON.parse(pending)).catch(feelError);
+  $("#chat-off").hidden = enabled;
+  setBusy(false);
+  if (!enabled) return;
+  let job = loadJob();
+  if (job && Date.now() - job.sentAt > RUN_MAX_MS) { clearJob(); job = null; }
+  if (!job) {  // a run started elsewhere (schedule, other tab, GitHub UI): follow it as well
+    try {
+      const r = await ghJson("/actions/workflows/daily.yml/runs?per_page=5");
+      const run = (r.workflow_runs || []).find((x) => x.status !== "completed" && Date.now() - new Date(x.created_at).getTime() < RUN_MAX_MS);
+      if (run) { job = { sentAt: new Date(run.created_at).getTime(), runId: run.id, kind: "auto" }; saveJob(job); }
+    } catch (ex) { console.warn("could not check for running workflows", ex); }
+  }
+  if (job) runJob(job);
+}
+
+async function startRun(inputs, extra) {
+  const sentAt = Date.now();
+  const r = await gh("/actions/workflows/daily.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs }) });
+  if (r.status !== 204) throw new Error(`GitHub refused the request (${r.status}). Is the DISPATCH_TOKEN still valid?`);
+  const job = { sentAt, runId: null, ...extra };
+  saveJob(job);
+  return job;
 }
 
 $("#feel").addEventListener("submit", async (e) => {
@@ -195,16 +240,11 @@ $("#feel").addEventListener("submit", async (e) => {
   const note = $("#feel-text").value.trim();
   const mood = Number($("#mood .on")?.dataset.mood) || null;
   setBusy(true);
-  progress(2, "Sending to the coach…");
+  progress(2, "Sending to the coach…", "", "feel");
   try {
     const inputs = note || mood ? { note_enc: JSON.stringify(await encrypt({ note, mood }, session.password)) } : {};
-    const sentAt = Date.now();
-    const r = await gh("/actions/workflows/daily.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs }) });
-    if (r.status !== 204) throw new Error(`GitHub refused the request (${r.status}). Is the DISPATCH_TOKEN still valid?`);
-    const job = { sentAt, runId: null };
-    sessionStorage.setItem(RUN_KEY, JSON.stringify(job));
-    await trackRun(job);
-  } catch (ex) { feelError(ex); }
+    runJob(await startRun(inputs, { kind: "feel" }));
+  } catch (ex) { feelError(ex, { kind: "feel" }); }
 });
 
 $("#mood").addEventListener("click", (e) => {
@@ -216,73 +256,102 @@ $("#mood").addEventListener("click", (e) => {
 });
 
 function setBusy(busy) {
+  const off = busy || !dispatchOk();
   $("#feel-send").disabled = $("#feel-text").disabled = busy;
+  $("#chat-send").disabled = $("#chat-text").disabled = off;
+  $("#chat").classList.toggle("busy", busy);
   $("#mood").classList.toggle("busy", busy);
-  $("#feel-progress").hidden = !busy && $("#feel-progress").dataset.keep !== "1";
+  if (!busy) return;
+  $("#feel-progress").hidden = false;
 }
 
-function progress(pct, label, cls = "") {
-  const el = $("#feel-progress");
+function progress(pct, label, cls = "", kind = "feel") {
+  const p = kind === "chat" ? "cp" : "fp";
+  const el = $(`#${kind === "chat" ? "chat" : "feel"}-progress`);
   el.hidden = false;
   el.className = `feel-progress ${cls}`;
   el.querySelector("i").style.width = `${Math.max(2, Math.min(100, pct)).toFixed(1)}%`;
-  $("#fp-step").innerHTML = label;
+  $(`#${p}-step`).innerHTML = label;
 }
 
-function feelError(ex) {
-  sessionStorage.removeItem(RUN_KEY);
-  progress(100, `⚠ ${esc(ex.message || ex)}`, "err");
-  $("#fp-time").textContent = "";
-  $("#feel-send").disabled = $("#feel-text").disabled = false;
-  $("#mood").classList.remove("busy");
+function feelError(ex, job) {
+  if (ex?.silent || unloading) return;  // reload/navigation: the job stays stored and is resumed
+  clearJob();
+  const kind = job?.kind === "chat" ? "chat" : "feel";
+  progress(100, `⚠ ${ex.message || esc(ex)}`, "err", kind);
+  $(`#${kind === "chat" ? "cp" : "fp"}-time`).textContent = "";
+  setBusy(false);
+  if (kind === "chat") renderChat(session.data || {});
 }
 
 const STEP_LABELS = [[/sync garmin/i, "Syncing Garmin & asking the AI coach…"], [/commit/i, "Saving encrypted data…"],
   [/pages|artifact/i, "Building the dashboard…"], [/deploy/i, "Publishing…"]];
 
+function runJob(job) {
+  trackRun(job).catch((ex) => feelError(ex, job));
+}
+
 async function trackRun(job) {
+  const kind = job.kind === "chat" ? "chat" : "feel";
+  const show = (pct, label, cls = "") => progress(pct, label, cls, kind);
   setBusy(true);
+  if (kind === "chat") { $("#feel-progress").hidden = true; openChat(); renderChat(session.data || {}); }
   const t0 = job.sentAt;
   const tick = setInterval(() => {
     const s = Math.round((Date.now() - t0) / 1000);
-    $("#fp-time").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    $(`#${kind === "chat" ? "cp" : "fp"}-time`).textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   }, 1000);
   try {
     while (!job.runId) {  // the dispatch API returns no id: find the run created right after sending
-      if (Date.now() - t0 > 120000) throw new Error("The workflow run did not start.");
-      progress(4, "Waiting for GitHub to start the run…");
-      const r = await (await gh("/actions/workflows/daily.yml/runs?event=workflow_dispatch&per_page=5")).json();
+      if (Date.now() - t0 > 180000) throw new Error("The workflow run did not start.");
+      show(4, "Waiting for GitHub to start the run…");
+      const r = await ghJson("/actions/workflows/daily.yml/runs?event=workflow_dispatch&per_page=5", job);
       const run = (r.workflow_runs || []).find((x) => new Date(x.created_at).getTime() >= t0 - 20000);
-      if (run) { job.runId = run.id; sessionStorage.setItem(RUN_KEY, JSON.stringify(job)); } else await sleep(4000);
+      if (run) { job.runId = run.id; saveJob(job); } else await sleep(4000);
     }
     let run;
     for (;;) {
-      run = await (await gh(`/actions/runs/${job.runId}`)).json();
+      run = await ghJson(`/actions/runs/${job.runId}`, job);
       if (run.status === "completed") break;
-      const jobs = (await (await gh(`/actions/runs/${job.runId}/jobs`)).json()).jobs || [];
-      const [pct, label] = runProgress(run, jobs);
-      progress(pct, label);
+      const jobs = (await ghJson(`/actions/runs/${job.runId}/jobs`, job)).jobs || [];
+      const [pct, label] = runProgress(run, jobs, job);
+      show(pct, label);
       await sleep(8000);
     }
-    if (run.conclusion !== "success") throw new Error(`The run ended with “${run.conclusion}”. <a href="${run.html_url}" target="_blank" rel="noopener">Details</a>`);
-    progress(97, "Loading the new results…");
-    for (let i = 0; i < 12; i++) {  // Pages may need a moment to serve the new store.enc
-      const data = await decrypt(await (await fetch(`store.enc?t=${Date.now()}`, { cache: "no-store" })).json(), session.password);
-      if (data.updated_at !== session.updatedAt) { render(data); break; }
+    if (run.conclusion !== "success") throw new Error(`The run ended with “${esc(run.conclusion)}”. <a href="${esc(run.html_url)}" target="_blank" rel="noopener">Details</a>`);
+    show(97, "Loading the new results…");
+    let data = null;
+    for (let i = 0; i < 15; i++) {  // Pages may need a moment to serve the new store.enc
+      const res = await fetch(`store.enc?t=${Date.now()}`, { cache: "no-store" }).catch(() => null);
+      if (unloading) return;
+      const d = res && res.ok ? await decrypt(await res.json(), session.password) : null;
+      if (d && d.updated_at !== session.updatedAt && (kind !== "chat" || (d.chat || []).some((c) => c.id === job.chatId))) { data = d; break; }
       await sleep(10000);
     }
-    sessionStorage.removeItem(RUN_KEY);
-    progress(100, "✓ Coach updated", "ok");
-    $("#feel-text").value = "";
-    setTimeout(() => { $("#feel-progress").hidden = true; }, 4000);
-    $("#feel-send").disabled = $("#feel-text").disabled = false;
-    $("#mood").classList.remove("busy");
+    if (!data) throw new Error("The run finished, but the new results are not online yet. Reload the page in a minute.");
+    clearJob();
+    render(data);
+    setBusy(false);
+    if (kind === "chat") {
+      const entry = (data.chat || []).find((c) => c.id === job.chatId);
+      if (entry?.error) show(100, `⚠ The coach could not answer: ${esc(entry.error)}`, "err");
+      else { show(100, "✓ The coach answered", "ok"); setTimeout(() => { $("#chat-progress").hidden = true; }, 4000); }
+      return;
+    }
+    const c = data.coach || {};
+    if (c.source === "fallback") {
+      show(100, `⚠ Data updated, but the AI coach failed: ${esc(c.ai_error || c.headline || "unknown error")} The advice shown is rule-based.`, "err");
+    } else {
+      show(100, "✓ Coach updated", "ok");
+      setTimeout(() => { $("#feel-progress").hidden = true; }, 4000);
+    }
+    if (job.kind === "feel") $("#feel-text").value = "";
   } finally {
     clearInterval(tick);
   }
 }
 
-function runProgress(run, jobs) {
+function runProgress(run, jobs, job = {}) {
   if (run.status !== "in_progress" || !jobs.length) return [5, "Queued – waiting for a runner…"];
   const build = jobs.find((j) => /build/i.test(j.name)) || jobs[0];
   const deploy = jobs.find((j) => /deploy/i.test(j.name));
@@ -291,7 +360,8 @@ function runProgress(run, jobs) {
   const main = steps.findIndex((s) => /sync garmin/i.test(s.name));
   const cur = steps.find((s) => s.status === "in_progress") || steps.filter((s) => s.status === "completed").at(-1);
   const idx = steps.indexOf(cur);
-  const label = (STEP_LABELS.find(([re]) => re.test(cur?.name || "")) || [, "Preparing…"])[1];
+  let label = (STEP_LABELS.find(([re]) => re.test(cur?.name || "")) || [, "Preparing…"])[1];
+  if (job.kind === "chat" && /sync garmin/i.test(cur?.name || "")) label = "The coach is thinking about your question…";
   if (main < 0 || idx < main) return [6 + 9 * (Math.max(idx, 0) / Math.max(main, 1)), label];
   if (idx === main && cur.status === "in_progress") {
     const secs = (Date.now() - new Date(cur.started_at).getTime()) / 1000;
@@ -317,6 +387,8 @@ function render(data) {
   const todayMood = (data.mood || {})[s.today];
   if (todayMood && !$("#mood .on")) $(`#mood [data-mood="${todayMood}"]`)?.classList.add("on");
   safe("focus", () => renderFocus(coach));
+  safe("ai warning", () => renderAiWarn(coach));
+  safe("chat", () => renderChat(data));
   safe("section summaries", () => renderSummaries(s, coach, acts, data.mood || {}));
   safe("spotlight", () => renderSpotlight(s.events || [], coach.race_outlook || [], s.today));
   safe("coach", () => renderCoach(coach));
@@ -1069,3 +1141,76 @@ function drawCompare() {
     },
   });
 }
+
+// ------------------------------------------------------------------ AI status + chat
+function renderAiWarn(c) {
+  const el = $("#ai-warn");
+  el.hidden = c.source !== "fallback";
+  if (el.hidden) return;
+  el.innerHTML = `<b>⚠ The AI coach was not available at the last update.</b> ${esc(c.ai_error || (c.headline || "").replace(/^Rule-based guidance\s*/, ""))}
+    The advice shown is rule-based. ${dispatchOk() || dispatch === null ? "Press <i>Update coach</i> to try again." : ""}`;
+}
+
+const CHAT_CHIPS = ["I cannot train today – what should I focus on?", "I want to do a long run today instead of the planned workout.",
+  "I cannot train tomorrow – what should I do today?"];
+
+function mdLite(text) {
+  const lines = esc(text || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").split(/\n+/);
+  let html = "", list = false;
+  for (const l of lines) {
+    const m = l.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)/);
+    if (m && !list) { html += "<ul>"; list = true; }
+    if (!m && list) { html += "</ul>"; list = false; }
+    html += m ? `<li>${m[1]}</li>` : l.trim() ? `<p>${l}</p>` : "";
+  }
+  return html + (list ? "</ul>" : "");
+}
+
+function renderChat(data) {
+  const log = $("#chat-log");
+  const job = loadJob();
+  const entries = (data.chat || []).slice(-30);
+  const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const sess = (w) => `<div class="chat-w"><b>${esc(w.title)}</b>${workoutMeta(w)}${w.structure ? `<p>${esc(w.structure)}</p>` : ""}${w.purpose ? `<p class="muted">${esc(w.purpose)}</p>` : ""}</div>`;
+  let html = entries.map((c) => `<div class="msg me"><div>${esc(c.q)}</div><time>${when(c.at)}</time></div>
+    ${c.error ? `<div class="msg bot err">⚠ ${esc(c.error)}</div>`
+      : `<div class="msg bot">${mdLite(c.a)}${(c.sessions || []).map(sess).join("")}<time>${esc(c.source || "AI")}</time></div>`}`).join("");
+  if (job?.kind === "chat" && !entries.some((c) => c.id === job.chatId))
+    html += `<div class="msg me"><div>${esc(job.q)}</div></div><div class="msg bot pending"><span class="dots"><i></i><i></i><i></i></span> thinking – this takes 2–4 minutes</div>`;
+  log.innerHTML = html || `<p class="muted small">Ask anything about today's situation – e.g. you cannot train, want to swap a session or move training. The coach answers with your current data and plan. Your plan is not changed, but the coach remembers the conversation in the next daily update.</p>`;
+  $("#chat-chips").innerHTML = CHAT_CHIPS.map((q) => `<button type="button" class="chip">${esc(q)}</button>`).join("");
+  $("#chat-count").textContent = entries.length ? String(entries.length) : "";
+  log.scrollTop = log.scrollHeight;
+}
+
+function openChat() {
+  $("#chat").hidden = false;
+  $("#chat-open").classList.add("on");
+  const log = $("#chat-log");
+  log.scrollTop = log.scrollHeight;
+}
+
+$("#chat-open").addEventListener("click", () => {
+  if ($("#chat").hidden) { openChat(); $("#chat-text").focus(); } else { $("#chat").hidden = true; $("#chat-open").classList.remove("on"); }
+});
+$("#chat-close").addEventListener("click", () => { $("#chat").hidden = true; $("#chat-open").classList.remove("on"); });
+$("#chat-chips").addEventListener("click", (e) => {
+  const b = e.target.closest(".chip");
+  if (b && !$("#chat-text").disabled) { $("#chat-text").value = b.textContent; $("#chat-text").focus(); }
+});
+$("#chat-text").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#chat-form").requestSubmit(); }
+});
+$("#chat-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("#chat-text").value.trim();
+  if (!q || !dispatchOk() || $("#chat-send").disabled) return;
+  const chatId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  setBusy(true);
+  progress(2, "Sending your question…", "", "chat");
+  try {
+    const job = await startRun({ chat_enc: JSON.stringify(await encrypt({ q, id: chatId }, session.password)) }, { kind: "chat", chatId, q });
+    $("#chat-text").value = "";
+    runJob(job);
+  } catch (ex) { feelError(ex, { kind: "chat" }); }
+});
