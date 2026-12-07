@@ -1,13 +1,18 @@
 """End-to-end pipeline: Garmin sync -> metrics -> AI coach -> encrypted store (-> static site).
 
 Usage:
-    python -m coach.pipeline [--days N] [--note "felt tired"] [--no-ai] [--demo] [--site _site]
+    python -m coach.pipeline [--user ID] [--days N] [--note "felt tired"] [--no-ai] [--demo] [--site _site]
 
-Environment:
-    DASHBOARD_PASSWORD   required - encrypts the data store; you type it into the dashboard
-    GARMIN_TOKEN_KEY     random secret encrypting the rotating Garmin tokens in data/garmin_tokens.enc
+Users: one config/users/<id>.yaml per user (<id> = dashboard login name). Data lives in data/<id>/.
+Per-user secrets carry the upper-case user suffix, e.g. DASHBOARD_PASSWORD_ANNA; the user marked
+`primary: true` may also use the plain names. In GitHub Actions all secrets arrive as SECRETS_JSON.
+
+Environment (per user):
+    DASHBOARD_PASSWORD   required - encrypts the user's data store; typed into the dashboard
+    GARMIN_TOKEN_KEY     random secret encrypting the rotating Garmin tokens in data/<id>/garmin_tokens.enc
     GARMIN_TOKENS        initial token JSON from scripts/garmin_login.py (bootstrap)
     GARMIN_EMAIL / GARMIN_PASSWORD   optional fallback (fails if your account uses MFA)
+Environment (shared):
     GEMINI_API_KEY       enables AI coaching via Google Gemini (free tier)
     ANTHROPIC_API_KEY    enables AI coaching via Anthropic Claude (paid)
                          without either key: rule-based fallback
@@ -22,8 +27,10 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sys
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -35,10 +42,8 @@ from . import ai, crypto, metrics
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
-STORE_PATH = DATA_DIR / "store.enc"
-DEMO_STORE_PATH = DATA_DIR / "demo-store.enc"
-TOKENS_PATH = DATA_DIR / "garmin_tokens.enc"
-CONFIG_PATH = ROOT / "config" / "athlete.yaml"
+CONFIG_DIR = ROOT / "config" / "users"
+USER_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 WEB_DIR = ROOT / "web"
 
 INITIAL_BACKFILL_DAYS = 120
@@ -48,8 +53,50 @@ COACH_HISTORY_DAYS = 60
 log = logging.getLogger("coach")
 
 
-def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
+def list_users() -> list[str]:
+    return sorted(p.stem for p in CONFIG_DIR.glob("*.yaml") if USER_RE.match(p.stem))
+
+
+def primary_user() -> str:
+    users = list_users()
+    return next((u for u in users if load_config(u).get("primary")), users[0])
+
+
+def load_config(user: str | None = None) -> dict[str, Any]:
+    path = CONFIG_DIR / f"{user or primary_user()}.yaml"
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+def _secret_bag() -> dict[str, Any]:
+    try:
+        return json.loads(os.getenv("SECRETS_JSON") or "{}")
+    except ValueError:
+        return {}
+
+
+@dataclass
+class User:
+    id: str
+    config: dict[str, Any]
+    demo: bool = False
+
+    def secret(self, name: str) -> str | None:
+        """NAME_<ID> first; the primary user may also use the plain NAME (single-user setup)."""
+        bag = _secret_bag()
+        keys = [f"{name}_{self.id.upper().replace('-', '_')}"] + ([name] if self.config.get("primary") else [])
+        return next((v for k in keys if (v := os.getenv(k) or bag.get(k))), None)
+
+    @property
+    def password(self) -> str | None:
+        return self.secret("DASHBOARD_PASSWORD")
+
+    @property
+    def store_path(self) -> Path:
+        return DATA_DIR / self.id / ("demo-store.enc" if self.demo else "store.enc")
+
+    @property
+    def tokens_path(self) -> Path:
+        return DATA_DIR / self.id / "garmin_tokens.enc"
 
 
 def local_today(config: dict[str, Any]) -> date:
@@ -84,44 +131,45 @@ def record_outlook(store: dict[str, Any]) -> None:
             hist[day] = [{"event": o.get("event"), "on_track": o.get("on_track")} for o in items]
 
 
-def garmin_client():
+def garmin_client(user: User):
     from . import garmin
 
-    token_key = os.getenv("GARMIN_TOKEN_KEY")
+    token_key = user.secret("GARMIN_TOKEN_KEY")
     tokens = None
-    if token_key and TOKENS_PATH.exists():
+    if token_key and user.tokens_path.exists():
         try:
-            tokens = crypto.load_encrypted(TOKENS_PATH, token_key)
+            tokens = crypto.load_encrypted(user.tokens_path, token_key)
         except Exception:  # noqa: BLE001
-            log.warning("Could not decrypt %s (wrong GARMIN_TOKEN_KEY?)", TOKENS_PATH.name)
-    tokens = tokens or os.getenv("GARMIN_TOKENS")
+            log.warning("Could not decrypt %s (wrong GARMIN_TOKEN_KEY?)", user.tokens_path)
+    tokens = tokens or user.secret("GARMIN_TOKENS")
 
-    return garmin.login(tokens, os.getenv("GARMIN_EMAIL"), os.getenv("GARMIN_PASSWORD"))
+    return garmin.login(tokens, user.secret("GARMIN_EMAIL"), user.secret("GARMIN_PASSWORD"))
 
 
-def save_garmin_tokens(client) -> None:
+def save_garmin_tokens(client, user: User) -> None:
     """Garmin rotates refresh tokens - persist the fresh ones for the next run."""
     from . import garmin
 
-    token_key = os.getenv("GARMIN_TOKEN_KEY")
+    token_key = user.secret("GARMIN_TOKEN_KEY")
     if token_key:
-        crypto.save_encrypted(TOKENS_PATH, garmin.export_tokens(client), token_key)
+        crypto.save_encrypted(user.tokens_path, garmin.export_tokens(client), token_key)
     else:
-        log.warning("GARMIN_TOKEN_KEY not set: refreshed tokens are not persisted")
+        log.warning("GARMIN_TOKEN_KEY not set for %s: refreshed tokens are not persisted", user.id)
 
 
-def sync_garmin(store: dict[str, Any], days: int | None, today: date) -> None:
+def sync_garmin(store: dict[str, Any], days: int | None, today: date, user: User) -> None:
     from . import garmin
 
-    client = garmin_client()
+    client = garmin_client(user)
     if days is None:
         days = INITIAL_BACKFILL_DAYS if len(store.get("daily", {})) < 30 else 3
     log.info("Syncing %d days from Garmin Connect", days)
     garmin.sync(client, store, days, today)
-    save_garmin_tokens(client)
+    save_garmin_tokens(client, user)
 
 
-def send_to_garmin(store: dict[str, Any], today: date, sent: dict[str, Any], client_factory=None) -> dict[str, Any]:
+def send_to_garmin(store: dict[str, Any], today: date, sent: dict[str, Any], client_factory=None,
+                   user: User | None = None) -> dict[str, Any]:
     """Create + schedule a dashboard workout in Garmin Connect; the result is stored per workout key."""
     from . import garmin_workout
 
@@ -133,10 +181,10 @@ def send_to_garmin(store: dict[str, Any], today: date, sent: dict[str, Any], cli
     previous = (pushes.get(key) or {}).get("workout_id")
     try:
         garmin_workout.build_workout(workout)  # validate before logging in
-        client = (client_factory or garmin_client)()
+        client = client_factory() if client_factory else garmin_client(user)
         entry.update(garmin_workout.push(client, workout, (store.get("summary") or {}).get("hr"), today, previous))
         if client_factory is None:
-            save_garmin_tokens(client)
+            save_garmin_tokens(client, user)
     except Exception as exc:  # noqa: BLE001
         log.exception("Sending the workout to Garmin failed")
         entry["error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
@@ -190,7 +238,7 @@ def answer_chat(store: dict[str, Any], config: dict[str, Any], today: date, sent
     return entry
 
 
-def build_site(site_dir: Path, store_path: Path, password: str | None = None) -> None:
+def build_site(site_dir: Path, users: list[User]) -> None:
     site_dir.mkdir(parents=True, exist_ok=True)
     for item in site_dir.iterdir():  # clear contents (removing the dir itself fails under OneDrive)
         shutil.rmtree(item) if item.is_dir() else item.unlink()
@@ -202,18 +250,23 @@ def build_site(site_dir: Path, store_path: Path, password: str | None = None) ->
         digest = hashlib.sha256((site_dir / asset).read_bytes()).hexdigest()[:10]
         html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
     index.write_text(html, encoding="utf-8")
-    shutil.copy2(store_path, site_dir / "store.enc")
-    # Lets the dashboard trigger the workflow (feeling input). Only deployed to Pages, never committed;
-    # encrypted with the dashboard password like the data.
-    token = os.getenv("DISPATCH_TOKEN")
-    if token and password:
-        repo = os.getenv("GITHUB_REPOSITORY", "")
-        (site_dir / "dispatch.enc").write_text(json.dumps(crypto.encrypt_json({"token": token, "repo": repo}, password)))
+    token, repo = os.getenv("DISPATCH_TOKEN"), os.getenv("GITHUB_REPOSITORY", "")
+    for user in users:  # each user's data sits in u/<login>/, encrypted with their own password
+        password = user.password
+        if not password or not user.store_path.exists():
+            continue
+        out = site_dir / "u" / user.id
+        out.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(user.store_path, out / "store.enc")
+        # Lets the dashboard trigger the workflow (feeling, chat, Garmin). Only deployed to Pages, never committed.
+        if token:
+            (out / "dispatch.enc").write_text(json.dumps(crypto.encrypt_json({"token": token, "repo": repo}, password)))
     (site_dir / ".nojekyll").write_text("")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--user", default="", help="login name to process (default: all users); required for notes/chat/Garmin")
     parser.add_argument("--days", type=int, help="days to (re)sync; default 3, or 120 on first run")
     parser.add_argument("--note", default="", help="how you feel today - passed to the AI coach")
     parser.add_argument("--note-enc", default="", help="note/mood encrypted by the dashboard (JSON envelope)")
@@ -228,23 +281,54 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    password = os.getenv("DASHBOARD_PASSWORD")
-    if not password:
-        log.error("DASHBOARD_PASSWORD is not set")
+    users = [User(u, load_config(u), args.demo) for u in list_users()]
+    wanted = args.user.strip().lower()
+    if wanted and wanted not in {u.id for u in users}:
+        log.error("Unknown user %r - add config/users/%s.yaml", wanted, wanted)
         return 2
+    personal = any(x.strip() for x in (args.note, args.note_enc, args.chat_enc, args.garmin_enc)) or args.mood
+    if personal and not wanted and len(users) > 1:
+        log.error("--user is required for notes, mood, chat and Garmin requests")
+        return 2
+    targets = [u for u in users if u.id == wanted or not wanted]
+    done, failed = 0, []
+    for user in targets:
+        if not user.password:
+            log.warning("Skipping %s: secret DASHBOARD_PASSWORD_%s is not set", user.id, user.id.upper())
+            continue
+        try:
+            code = run_user(user, args)
+        except Exception:  # noqa: BLE001 - one user's failure must not block the others
+            log.exception("Pipeline failed for %s", user.id)
+            code = 1
+        done += 1
+        if code:
+            failed.append(user.id)
+    if not done:
+        log.error("No user processed - is DASHBOARD_PASSWORD (or DASHBOARD_PASSWORD_<USER>) set?")
+        return 2
+    if args.site:
+        build_site(args.site, users)
+        log.info("Built site in %s", args.site)
+    if failed:
+        print(f"::error::Pipeline failed for: {', '.join(failed)}")
+        return 1 if wanted or len(failed) == done else 0
+    return 0
 
-    config = load_config()
+
+def run_user(user: User, args: argparse.Namespace) -> int:
+    password, config, store_path = user.password, user.config, user.store_path
     today = date.fromisoformat(args.today) if args.today else local_today(config)
+    log.info("== %s ==", user.id)
 
-    store_path = DEMO_STORE_PATH if args.demo else STORE_PATH
     if args.demo:
         from . import demo
 
         store = demo.generate(today=today)
     else:
-        store = crypto.load_encrypted(STORE_PATH, password, default={}) or {}
+        store = crypto.load_encrypted(store_path, password, default={}) or {}
         if not args.no_sync and not args.chat_enc.strip() and not args.garmin_enc.strip():  # answered from stored data
-            sync_garmin(store, args.days, today)
+            sync_garmin(store, args.days, today, user)
 
     note, mood = args.note.strip(), args.mood
     if args.note_enc.strip():
@@ -265,12 +349,10 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:  # noqa: BLE001
             log.error("Could not decrypt the workout: %s", exc)
             return 1
-        entry = send_to_garmin(store, today, sent)
+        entry = send_to_garmin(store, today, sent, user=user)
         log.info("Workout sent to Garmin: id %s on %s (error: %s)", entry["workout_id"], entry["date"], entry["error"])
         store["updated_at"] = entry["at"]
         crypto.save_encrypted(store_path, store, password)
-        if args.site:
-            build_site(args.site, store_path, password)
         return 0
 
     if args.chat_enc.strip():
@@ -283,8 +365,6 @@ def main(argv: list[str] | None = None) -> int:
         log.info("Chat answered (source: %s, error: %s)", entry["source"], entry["error"])
         store["updated_at"] = entry["at"]
         crypto.save_encrypted(store_path, store, password)
-        if args.site:
-            build_site(args.site, store_path, password)
         return 0
 
     summary = metrics.build_summary(store, config, today)
@@ -295,16 +375,12 @@ def main(argv: list[str] | None = None) -> int:
     store["coach"] = result
     store.setdefault("coach_history", {})[today.isoformat()] = result
     record_outlook(store)
-    store["config"] = {"events": summary["events"], "athlete_name": config.get("athlete", {}).get("name")}
+    store["config"] = {"events": summary["events"], "athlete_name": config.get("athlete", {}).get("name"), "user": user.id}
     store["updated_at"] = result["generated_at"]
     prune(store, today)
 
     crypto.save_encrypted(store_path, store, password)
     log.info("Saved %s (coach source: %s)", store_path.name, result.get("source"))
-
-    if args.site:
-        build_site(args.site, store_path, password)
-        log.info("Built site in %s", args.site)
     return 0
 
 

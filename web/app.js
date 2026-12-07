@@ -115,15 +115,23 @@ function spark(values, color = COLORS.muted, { dates = [], digits = 0, unit = ""
 }
 
 // ------------------------------------------------------------------ unlock
-async function unlock(password, remember) {
-  const res = await fetch(`store.enc?t=${Date.now()}`, { cache: "no-store" });
+const USER_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const userUrl = (file) => `u/${encodeURIComponent(session.user)}/${file}?t=${Date.now()}`;
+
+async function unlock(user, password, remember) {
+  user = String(user || "").trim().toLowerCase();
+  if (!USER_RE.test(user)) throw new Error("Unknown login name or wrong password.");
+  session.user = user;
+  const res = await fetch(userUrl("store.enc"), { cache: "no-store" });
+  if (res.status === 404) throw new Error("Unknown login name or wrong password.");
   if (!res.ok) throw new Error(`Could not load data (${res.status}). Has the workflow run yet?`);
   const envelope = await res.json();
   let data;
   try { data = await decrypt(envelope, password); }
-  catch { throw new Error("Wrong password."); }
-  if (remember) localStorage.setItem(PW_KEY, password);
+  catch { throw new Error("Unknown login name or wrong password."); }
+  if (remember) localStorage.setItem(PW_KEY, JSON.stringify({ user, password }));
   session.password = password;
+  $("#who").textContent = `👤 ${user}`;
   $("#lock").hidden = true;
   $("#app").hidden = false;
   render(data);
@@ -134,7 +142,7 @@ $("#unlock-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const err = $("#lock-error");
   err.hidden = true;
-  try { await unlock($("#password").value, $("#remember").checked); }
+  try { await unlock($("#user").value, $("#password").value, $("#remember").checked); }
   catch (ex) { err.textContent = ex.message; err.hidden = false; }
 });
 
@@ -142,8 +150,10 @@ $("#lock-btn").addEventListener("click", () => { localStorage.removeItem(PW_KEY)
 
 window.addEventListener("DOMContentLoaded", () => {
   setupDialogs();
-  const saved = localStorage.getItem(PW_KEY);
-  if (saved) unlock(saved, true).catch(() => localStorage.removeItem(PW_KEY));
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(PW_KEY)); } catch { /* pre-login-name format */ }
+  if (saved?.user) unlock(saved.user, saved.password, true).catch(() => localStorage.removeItem(PW_KEY));
+  else localStorage.removeItem(PW_KEY);
   // Charts in collapsed sections are drawn when the section is opened (Chart.js needs a visible canvas).
   document.querySelectorAll("details.sec").forEach((d) => d.addEventListener("toggle", () => {
     if (d.open && window.Chart) lazy[d.id]?.();
@@ -151,9 +161,9 @@ window.addEventListener("DOMContentLoaded", () => {
 });
 
 // ------------------------------------------------------------------ feeling -> workflow dispatch
-const session = { password: null, updatedAt: null, data: null };
+const session = { user: null, password: null, updatedAt: null, data: null };
 let dispatch = null;  // {token, repo} from dispatch.enc
-const RUN_KEY = "endurance-coach-run";
+const runKey = () => `endurance-coach-run:${session.user}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function encrypt(obj, password, iter = 600000) {
@@ -171,14 +181,16 @@ const gh = (path, opt = {}) => fetch(`https://api.github.com/repos/${dispatch.re
   headers: { Authorization: `Bearer ${dispatch.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
 });
 
-const RUN_MAX_MS = 40 * 60000;  // the workflow is killed after 35 min, so older jobs are stale
+const RUN_MAX_MS = 50 * 60000;  // the workflow is killed after 45 min, so older jobs are stale
+// Dashboard runs are titled "Coach · <user>"; the scheduled run ("Daily sync & coach") covers every user.
+const runForMe = (run) => !/^Coach · /.test(run.display_title || "") || run.display_title === `Coach · ${session.user}`;
 let unloading = false;
 window.addEventListener("pagehide", () => { unloading = true; });
 window.addEventListener("beforeunload", () => { unloading = true; });
 
-const loadJob = () => { try { return JSON.parse(localStorage.getItem(RUN_KEY)); } catch { return null; } };
-const saveJob = (job) => localStorage.setItem(RUN_KEY, JSON.stringify(job));
-const clearJob = () => localStorage.removeItem(RUN_KEY);
+const loadJob = () => { try { return JSON.parse(localStorage.getItem(runKey())); } catch { return null; } };
+const saveJob = (job) => localStorage.setItem(runKey(), JSON.stringify(job));
+const clearJob = () => localStorage.removeItem(runKey());
 const dispatchOk = () => Boolean(dispatch && dispatch.token && dispatch.repo);
 
 // GitHub API GET with retries: a reload, flaky Wi-Fi or a GitHub hiccup must not lose the running job.
@@ -199,7 +211,7 @@ async function ghJson(path, job) {
 async function setupFeel(password) {
   if (dispatch === null) {
     try {
-      const r = await fetch(`dispatch.enc?t=${Date.now()}`, { cache: "no-store" });
+      const r = await fetch(userUrl("dispatch.enc"), { cache: "no-store" });
       dispatch = r.ok ? await decrypt(await r.json(), password) : false;
     } catch { dispatch = false; }
   }
@@ -218,7 +230,7 @@ async function setupFeel(password) {
   if (!job) {  // a run started elsewhere (schedule, other tab, GitHub UI): follow it as well
     try {
       const r = await ghJson("/actions/workflows/daily.yml/runs?per_page=5");
-      const run = (r.workflow_runs || []).find((x) => x.status !== "completed" && Date.now() - new Date(x.created_at).getTime() < RUN_MAX_MS);
+      const run = (r.workflow_runs || []).find((x) => x.status !== "completed" && runForMe(x) && Date.now() - new Date(x.created_at).getTime() < RUN_MAX_MS);
       if (run) { job = { sentAt: new Date(run.created_at).getTime(), runId: run.id, kind: "auto" }; saveJob(job); }
     } catch (ex) { console.warn("could not check for running workflows", ex); }
   }
@@ -227,7 +239,7 @@ async function setupFeel(password) {
 
 async function startRun(inputs, extra) {
   const sentAt = Date.now();
-  const r = await gh("/actions/workflows/daily.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs }) });
+  const r = await gh("/actions/workflows/daily.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { ...inputs, user: session.user } }) });
   if (r.status !== 204) throw new Error(`GitHub refused the request (${r.status}). Is the DISPATCH_TOKEN still valid?`);
   const job = { sentAt, runId: null, ...extra };
   saveJob(job);
@@ -308,7 +320,7 @@ async function trackRun(job) {
       if (Date.now() - t0 > 180000) throw new Error("The workflow run did not start.");
       show(4, "Waiting for GitHub to start the run…");
       const r = await ghJson("/actions/workflows/daily.yml/runs?event=workflow_dispatch&per_page=5", job);
-      const run = (r.workflow_runs || []).find((x) => new Date(x.created_at).getTime() >= t0 - 20000);
+      const run = (r.workflow_runs || []).find((x) => new Date(x.created_at).getTime() >= t0 - 20000 && x.display_title === `Coach · ${session.user}`);
       if (run) { job.runId = run.id; saveJob(job); } else await sleep(4000);
     }
     let run;
@@ -324,7 +336,7 @@ async function trackRun(job) {
     show(97, "Loading the new results…");
     let data = null;
     for (let i = 0; i < 15; i++) {  // Pages may need a moment to serve the new store.enc
-      const res = await fetch(`store.enc?t=${Date.now()}`, { cache: "no-store" }).catch(() => null);
+      const res = await fetch(userUrl("store.enc"), { cache: "no-store" }).catch(() => null);
       if (unloading) return;
       const d = res && res.ok ? await decrypt(await res.json(), session.password) : null;
       const mine = job.kind === "chat" ? (d?.chat || []).some((c) => c.id === job.chatId)
@@ -1034,7 +1046,7 @@ function setupDialogs() {
   });
 }
 
-const CMP_KEY = "endurance-coach-compare";
+const cmpKey = () => `endurance-coach-compare:${session.user}`;
 const PALETTE = ["#4cc2ff", "#ff7a45", "#3ecf7a", "#f0b445", "#b58cff", "#34d1bf", "#ff6262", "#ff9ad5", "#9be15d", "#e3e8ee", "#5d7bff", "#c9a26b"];
 const clockH = (t) => { const [h, m] = String(t || "").split(":").map(Number); if (t == null || Number.isNaN(h)) return null; const v = h + (m || 0) / 60; return v < 12 ? v + 24 : v; };
 const fmtClock = (v) => { const mins = Math.round(v * 60); return `${String(Math.floor(mins / 60) % 24).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`; };
@@ -1093,7 +1105,7 @@ function buildCompare(data) {
 function openCompare() {
   if (!session.data) return;
   cmp = buildCompare(session.data);
-  const saved = JSON.parse(localStorage.getItem(CMP_KEY) || "{}");
+  const saved = JSON.parse(localStorage.getItem(cmpKey()) || "{}");
   const keys = new Set((saved.keys || ["hrv", "sleep_score", "mood", "ctl"]).filter((k) => cmp.vals[k]));
   const groups = [...new Set(cmp.list.map((m) => m.group))];
   $("#cmp-list").innerHTML = groups.map((g) => `<div class="cmp-g"><div class="cmp-gh">${esc(g)}</div>${cmp.list.filter((m) => m.group === g).map((m) => `
@@ -1120,7 +1132,7 @@ function drawCompare() {
   $("#cmp-list").querySelectorAll("input").forEach((x) => { x.nextElementSibling.style.background = x.checked ? color(x.value) : "var(--line)"; });
   const smooth = $("#cmp-smooth").checked, norm = $("#cmp-norm").checked;
   const span = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
-  localStorage.setItem(CMP_KEY, JSON.stringify({ keys, smooth, norm, span }));
+  localStorage.setItem(cmpKey(), JSON.stringify({ keys, smooth, norm, span }));
   const units = [...new Set(keys.map((k) => cmp.list.find((m) => m.key === k).unit))];
   const datasets = keys.map((k) => {
     const m = cmp.list.find((x) => x.key === k), src = cmp.vals[k];

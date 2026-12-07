@@ -15,7 +15,8 @@
   <section id="lock" class="lock">
     <form id="unlock-form" class="lock-card">
       <div class="brand">Endurance<b>Coach</b></div>
-      <input id="password" type="password" autocomplete="current-password" placeholder="Dashboard password" required autofocus />
+      <input id="user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Login name" required autofocus />
+      <input id="password" type="password" autocomplete="current-password" placeholder="Password" required />
       <label class="remember"><input id="remember" type="checkbox" /> Remember on this device</label>
       <button type="submit">Unlock</button>
       <p id="lock-error" class="error" hidden></p>
@@ -28,7 +29,8 @@
       <div id="legend" class="legend"></div>
       <div class="meta"><span id="updated"></span></div>
       <button class="btn ghost cmp-open" type="button" title="Compare any metrics over a custom time range">📈 Compare data</button>
-      <button id="lock-btn" class="btn ghost" type="button" title="Lock">🔒</button>
+      <span id="who" class="who" title="Logged in"></span>
+      <button id="lock-btn" class="btn ghost" type="button" title="Log out">🔒</button>
     </header>
 
     <section id="focus" class="focus-bar" hidden></section>

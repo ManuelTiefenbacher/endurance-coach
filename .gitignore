@@ -4,7 +4,7 @@ __pycache__/
 .pytest_cache/
 _site/
 .env
-data/demo-store.enc
+data/*/demo-store.enc
 # never commit plaintext data
 data/*.json
 garmin_tokens.json

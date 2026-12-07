@@ -43,7 +43,7 @@ h2 {
 /* ---------- lock */
 .lock { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }
 .lock-card { background: var(--panel); border: 1px solid var(--line); padding: 28px; border-radius: 12px; width: min(340px, 100%); display: grid; gap: 12px; }
-input[type=password], select {
+input[type=password], #user, select {
   background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
   padding: 8px 10px; border-radius: 6px; font: inherit;
 }
@@ -410,3 +410,5 @@ dialog.modal::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(2px);
 .fm-focus li::marker { color: var(--fc); font-weight: 700; }
 .sx.fm-building { border-color: #2fa866; } .sx.fm-overreaching { border-color: #ff4d4d; } .sx.fm-detraining { border-color: #ffb257; } .sx.fm-fresh { border-color: #4cc2ff; }
 @media (max-width: 900px) { .fm-grid { grid-template-columns: 1fr; } }
+
+.who { font-size: .8rem; color: var(--muted); white-space: nowrap; }

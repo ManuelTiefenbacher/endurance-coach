@@ -1,10 +1,11 @@
-# Athlete profile & goals. Fed to the metrics engine and the AI coach.
+# Athlete profile & goals for the dashboard login "<login>": copy to config/users/<login>.yaml (lower-case a-z, 0-9, - or _).
 # NOTE: this file is committed in plain text. If your repo is public, keep it non-sensitive.
 # Leave values as null if unknown - Garmin data / sensible defaults are used instead.
 
+
 athlete:
   name: Me
-  sex: male              # male | female  (used for TRIMP fallback load calculation)
+  sex: female             # male | female  (used for TRIMP fallback load calculation)
   birth_year: null
   max_hr: null           # bpm; estimated from activities if null
   resting_hr: null       # bpm; taken from Garmin if null
@@ -27,17 +28,11 @@ notes: >-
   Prefers structured workouts. No current injuries.
 
 events:
-  - name: Vienna City Marathon
-    date: 2027-04-18     # verify the official date
-    sport: run
-    distance: marathon
-    goal_time: "3:10:00"
-    priority: A
-  - name: Moet Triathlon 70.3
-    date: 2027-08-29
-    sport: triathlon
-    distance: "70.3"
-    goal_time: "5:00:00"
+  - name: My A race
+    date: 2027-06-01
+    sport: run           # run | bike | swim | triathlon
+    distance: half       # e.g. 10k, half, marathon, "70.3", "140.6"
+    goal_time: "1:59:00"
     priority: A
 
 coach:

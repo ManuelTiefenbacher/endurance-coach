@@ -1,10 +1,15 @@
 name: Daily sync & coach
+run-name: ${{ inputs.user && format('Coach · {0}', inputs.user) || 'Daily sync & coach' }}
 
 on:
   schedule:
     - cron: "30 5 * * *"   # 06:30 CET / 07:30 CEST - after you wake up and the watch has synced
   workflow_dispatch:
     inputs:
+      user:
+        description: "Login name to process (empty = all users; set by the dashboard)"
+        required: false
+        default: ""
       note:
         description: "How do you feel today? (sleep, soreness, mood, illness...) - sent to the AI coach"
         required: false
@@ -42,7 +47,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25   # hard stop; the AI step has its own 12-min budget before falling back
+    timeout-minutes: 45   # hard stop; each user's AI step has its own budget before falling back
     steps:
       - uses: actions/checkout@v4
 
@@ -54,8 +59,9 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Sync Garmin, compute metrics, ask the coach
-        timeout-minutes: 20
+        timeout-minutes: 40   # all users in the daily run; a dashboard request processes one user
         env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}   # per-user secrets like DASHBOARD_PASSWORD_<USER>
           DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
           GARMIN_TOKENS: ${{ secrets.GARMIN_TOKENS }}
           GARMIN_TOKEN_KEY: ${{ secrets.GARMIN_TOKEN_KEY }}
@@ -66,6 +72,7 @@ jobs:
           COACH_PROVIDER: ${{ vars.COACH_PROVIDER }}
           COACH_MODEL: ${{ vars.COACH_MODEL }}
           DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+          USER_ID: ${{ inputs.user }}
           NOTE: ${{ inputs.note }}
           NOTE_ENC: ${{ inputs.note_enc }}
           CHAT_ENC: ${{ inputs.chat_enc }}
@@ -74,6 +81,7 @@ jobs:
           NO_AI: ${{ inputs.no_ai }}
         run: |
           args=(--site _site --note "$NOTE")
+          [ -n "$USER_ID" ] && args+=(--user "$USER_ID")
           [ -n "$NOTE_ENC" ] && args+=(--note-enc "$NOTE_ENC")
           [ -n "$CHAT_ENC" ] && args+=(--chat-enc "$CHAT_ENC")
           [ -n "$GARMIN_ENC" ] && args+=(--garmin-enc "$GARMIN_ENC")
@@ -82,11 +90,14 @@ jobs:
           python -m coach.pipeline "${args[@]}"
 
       - name: Commit encrypted data
+        if: ${{ !cancelled() }}
+        env:
+          USER_ID: ${{ inputs.user }}
         run: |
           git config user.name "endurance-coach-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/store.enc data/garmin_tokens.enc 2>/dev/null || git add data/store.enc
-          git diff --cached --quiet || git commit -m "data: daily sync $(date -u +%F)"
+          git add data/
+          git diff --cached --quiet || git commit -m "data: ${USER_ID:-daily} sync $(date -u +%F)"
           git pull --rebase --quiet && git push
 
       - uses: actions/configure-pages@v5

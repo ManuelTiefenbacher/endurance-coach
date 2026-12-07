@@ -5,7 +5,7 @@ Garmin Connect data, computes training-load and recovery metrics, asks an AI coa
 or Anthropic Claude) for coaching, and publishes
 an **encrypted** web dashboard on GitHub Pages.
 
-**Goals configured:** Vienna City Marathon (sub 3:10) → Moet Triathlon 70.3 (sub 5:00), see `config/athlete.yaml`.
+**Goals configured:** Vienna City Marathon (sub 3:10) → Moet Triathlon 70.3 (sub 5:00), see `config/users/manuel.yaml`.
 
 ## How it works
 
@@ -17,8 +17,8 @@ GitHub Actions (daily 06:30 CET, or manual "Run workflow" with a note)
   │                     HRV/RHR/sleep trends + red flags, race countdown & training phase
   ├─ coach/ai.py        Gemini / Claude → readiness, today's workout, 7-day plan, health tips,
   │                     warnings, race outlook (structured JSON; rule-based fallback)
-  └─ data/store.enc     AES-256-GCM encrypted, committed back to the repo
-GitHub Pages: web/ dashboard → decrypts store.enc in your browser with your password
+  └─ data/<user>/store.enc   AES-256-GCM encrypted per user, committed back to the repo
+GitHub Pages: web/ dashboard → login name + password → decrypts u/<user>/store.enc in the browser
 ```
 
 All health data is encrypted before it touches the repo or Pages, so the repo can be public
@@ -54,19 +54,44 @@ that never reaches the browser.
 
    With both keys set, Gemini is used. Optional repository **variables**: `COACH_PROVIDER`
    (`gemini` / `anthropic` / `auto`) and `COACH_MODEL` (comma-separated fallback list; defaults in
-   `config/athlete.yaml`: free Gemini models `gemini-3.8-flash` → `gemini-4-hydrogen` → `gemini-3.6-flash`,
+   `config/users/<user>.yaml`: free Gemini models `gemini-3.8-flash` → `gemini-4-hydrogen` → `gemini-3.6-flash`,
    or `claude-sonnet-5-5`). Free Gemini models are often overloaded; the coach then tries the next model.
 4. **Enable Pages**: Settings → Pages → Source: **GitHub Actions**.
 5. **First run**: Actions → *Daily sync & coach* → *Run workflow*. It backfills 120 days the first time.
-6. Open `https://<you>.github.io/endurance-coach/` and unlock with your password.
+6. Open `https://<you>.github.io/endurance-coach/` and log in with your login name (`manuel`) and password.
 7. *Optional, feeling box*: GitHub → Settings → Developer settings → Fine-grained tokens → *Generate new
    token*: Repository access **Only select repositories → endurance-coach**, Permissions → Repository →
    **Actions: Read and write** (nothing else). Then `gh secret set DISPATCH_TOKEN -R <you>/endurance-coach`
    and run the workflow once. The token is published only encrypted with your dashboard password
    (`dispatch.enc` on Pages, never committed). Anyone who knows the password could trigger runs.
 
-The workflow is capped at 25 minutes (20 for the sync/coach step); the AI gets a 12-minute budget
-(150 s per request) and otherwise the rule-based coach is used.
+The workflow is capped at 45 minutes (40 for the sync/coach step, which handles every user in the daily
+run); the AI gets a 12-minute budget per user (150 s per request) and otherwise the rule-based coach is used.
+
+### Users
+
+Every user has a login name, their own password, Garmin account, goals and encrypted data:
+
+| What | Where |
+|---|---|
+| Profile & goals | `config/users/<login>.yaml` (file name = login name: lower-case `a-z 0-9 - _`) |
+| Data | `data/<login>/store.enc`, `data/<login>/garmin_tokens.enc` → Pages `u/<login>/` |
+| Secrets | `DASHBOARD_PASSWORD_<LOGIN>`, `GARMIN_TOKENS_<LOGIN>`, `GARMIN_TOKEN_KEY_<LOGIN>` (upper case) |
+
+The user with `primary: true` (manuel) can keep the plain secret names. Shared: `GEMINI_API_KEY` /
+`ANTHROPIC_API_KEY`, `DISPATCH_TOKEN`. **Add a user**, e.g. `anna`:
+
+```powershell
+Copy-Item config\users\_template.yaml config\users\anna.yaml          # fill in profile + events, commit + push
+.\.venv\Scripts\python scripts\garmin_login.py --user anna          # her Garmin login (MFA) -> GARMIN_TOKENS_ANNA + GARMIN_TOKEN_KEY_ANNA
+gh secret set DASHBOARD_PASSWORD_ANNA                                 # her dashboard password
+gh workflow run daily.yml -f user=anna -f days=120                    # first sync (backfill)
+```
+
+Then she logs in with `anna` and her password. The daily run processes all users one after another; one
+user's failure does not block the others. Dashboard requests (feeling, chat, Send to Garmin) only process
+the logged-in user. Note: every user's dashboard receives the shared `DISPATCH_TOKEN` (encrypted with their
+own password), so every user can start workflow runs, but nobody can decrypt another user's data.
 
 ## Daily use
 
@@ -123,7 +148,7 @@ The workflow is capped at 25 minutes (20 for the sync/coach step); the AI gets a
   sync, ~2–4 min) using your current data and today's plan, often with concrete replacement sessions.
   The official plan and priorities are not changed; the conversation is stored (last 100) and the AI
   takes the last 7 days of it into account in the next daily update.
-- Edit `config/athlete.yaml` for max HR, LTHR, FTP, CSS, weekly hours, rest day, injuries, and events.
+- Edit `config/users/<login>.yaml` for max HR, LTHR, FTP, CSS, weekly hours, rest day, injuries, and events.
   The more you fill in, the more precise the workout targets.
 
 ## Local development
@@ -135,11 +160,11 @@ $env:DASHBOARD_PASSWORD = "demo"
 .\.venv\Scripts\python -m pytest -q
 ```
 
-Pipeline options: `--days N` (re-sync window), `--note "..."`, `--note-enc '<envelope json>'`, `--mood 1-5`, `--chat-enc '<envelope json>'` (answer a chat question only), `--garmin-enc '<envelope json>'` (send a workout to Garmin only), `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
+Log in with `manuel` / `demo`. Pipeline options: `--user LOGIN` (default: all users; required for notes, chat and Garmin requests), `--days N` (re-sync window), `--note "..."`, `--note-enc '<envelope json>'`, `--mood 1-5`, `--chat-enc '<envelope json>'` (answer a chat question only), `--garmin-enc '<envelope json>'` (send a workout to Garmin only), `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
 
 ## Notes and limitations
 
 - `garminconnect` is an **unofficial** API client. Garmin changes can break it. If that happens, update the
-  pinned version in `requirements.txt`. If tokens expire, re-run `garmin_login.py` and update `GARMIN_TOKENS`.
+  pinned version in `requirements.txt`. If tokens expire, re-run `garmin_login.py` (with `--user <login>` for other users).
 - Training load uses Garmin's per-activity load (EPOC). Without it, the tracker falls back to Banister TRIMP from HR.
 - AI suggestions do not replace medical advice. See a doctor if you have pain, illness, or cardiac symptoms.

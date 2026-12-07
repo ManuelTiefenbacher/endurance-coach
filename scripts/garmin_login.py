@@ -1,9 +1,10 @@
 """One-time local Garmin login (supports MFA) that stores the tokens as GitHub secrets.
 
-    python scripts/garmin_login.py            # sets secrets via the GitHub CLI (gh)
-    python scripts/garmin_login.py --print    # prints them instead (to paste manually)
+    python scripts/garmin_login.py                 # sets secrets via the GitHub CLI (gh)
+    python scripts/garmin_login.py --user anna     # for another dashboard user (secrets get the _ANNA suffix)
+    python scripts/garmin_login.py --print         # prints them instead (to paste manually)
 
-Sets repository secrets GARMIN_TOKENS and GARMIN_TOKEN_KEY. The workflow refreshes and
+Sets repository secrets GARMIN_TOKENS and GARMIN_TOKEN_KEY (with --user: GARMIN_TOKENS_<USER>, ...). The workflow refreshes and
 re-encrypts the tokens itself afterwards, so you only repeat this if the refresh token
 expires or you change your Garmin password.
 """
@@ -37,6 +38,8 @@ def set_secret(gh: str, name: str, value: str) -> None:
 
 def main() -> int:
     print_only = "--print" in sys.argv
+    user = sys.argv[sys.argv.index("--user") + 1].strip().lower() if "--user" in sys.argv else ""
+    suffix = f"_{user.upper().replace('-', '_')}" if user else ""
     gh = None if print_only else find_gh()
     if not print_only and not gh:
         print("GitHub CLI not found - rerun with --print to copy the secrets manually.")
@@ -52,12 +55,12 @@ def main() -> int:
     token_key = secrets.token_urlsafe(32)
 
     if print_only:
-        print("\nGARMIN_TOKENS (keep private!):\n" + tokens)
-        print("\nGARMIN_TOKEN_KEY:\n" + token_key)
+        print(f"\nGARMIN_TOKENS{suffix} (keep private!):\n" + tokens)
+        print(f"\nGARMIN_TOKEN_KEY{suffix}:\n" + token_key)
     else:
         print("Storing secrets in GitHub...")
-        set_secret(gh, "GARMIN_TOKENS", tokens)
-        set_secret(gh, "GARMIN_TOKEN_KEY", token_key)
+        set_secret(gh, f"GARMIN_TOKENS{suffix}", tokens)
+        set_secret(gh, f"GARMIN_TOKEN_KEY{suffix}", token_key)
         print("Done - nothing was written to disk.")
     return 0
 

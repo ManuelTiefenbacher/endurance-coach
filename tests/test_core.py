@@ -276,15 +276,16 @@ def test_dashboard_note_and_dispatch_token(tmp_path, monkeypatch):
     monkeypatch.setenv("DASHBOARD_PASSWORD", "pw")
     monkeypatch.setenv("DISPATCH_TOKEN", "github_pat_x")
     monkeypatch.setenv("GITHUB_REPOSITORY", "me/coach")
-    monkeypatch.setattr(pipeline, "DEMO_STORE_PATH", tmp_path / "store.enc")
+    monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path)
+    user = pipeline.primary_user()
     note_enc = json.dumps(crypto.encrypt_json({"note": "legs sore", "mood": "2"}, "pw", iterations=1000))
     site = tmp_path / "site"
-    assert pipeline.main(["--demo", "--no-ai", "--today", "2026-12-06", "--note-enc", note_enc, "--site", str(site)]) == 0
-    store = crypto.load_encrypted(tmp_path / "store.enc", "pw")
+    assert pipeline.main(["--demo", "--no-ai", "--user", user, "--today", "2026-12-06", "--note-enc", note_enc, "--site", str(site)]) == 0
+    store = crypto.load_encrypted(tmp_path / user / "demo-store.enc", "pw")
     assert store["notes"]["2026-12-06"] == "legs sore"
     assert store["mood"]["2026-12-06"] == 2
     assert pipeline.parse_mood(9) is None and pipeline.parse_mood(None) is None
-    assert crypto.load_encrypted(site / "dispatch.enc", "pw") == {"token": "github_pat_x", "repo": "me/coach"}
+    assert crypto.load_encrypted(site / "u" / user / "dispatch.enc", "pw") == {"token": "github_pat_x", "repo": "me/coach"}
     assert "app.js?v=" in (site / "index.html").read_text(encoding="utf-8")
 
 
@@ -386,3 +387,32 @@ def test_form_status_states():
     assert metrics.form_status(series([50] * 30, tsb=-30), {})["state"] == "overreaching"
     f = metrics.form_status(series([50] * 30, tsb=12), {"metrics": {"hrv": {"d7": 55, "d28": 60}}})
     assert f["state"] == "fresh" and f["hrv_vs_baseline_pct"] == -8.3 and f["ctl_change_7d"] == 0
+
+
+def test_users_have_separate_data_and_secrets(tmp_path, monkeypatch):
+    import json
+
+    from coach import pipeline
+
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "max.yaml").write_text("primary: true\nathlete: {name: Max}\n", encoding="utf-8")
+    (cfg / "anna.yaml").write_text("athlete: {name: Anna}\n", encoding="utf-8")
+    (cfg / "_template.yaml").write_text("athlete: {}\n", encoding="utf-8")
+    monkeypatch.setattr(pipeline, "CONFIG_DIR", cfg)
+    monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "pw-max")  # plain name: only for the primary user
+    monkeypatch.setenv("SECRETS_JSON", json.dumps({"DASHBOARD_PASSWORD_ANNA": "pw-anna"}))
+    monkeypatch.delenv("DASHBOARD_PASSWORD_ANNA", raising=False)
+    monkeypatch.delenv("DISPATCH_TOKEN", raising=False)
+    assert pipeline.list_users() == ["anna", "max"] and pipeline.primary_user() == "max"
+
+    note = json.dumps(crypto.encrypt_json({"note": "tired"}, "pw-anna", iterations=1000))
+    assert pipeline.main(["--demo", "--no-ai", "--today", "2026-12-06", "--note-enc", note]) == 2  # --user required
+    site = tmp_path / "site"
+    assert pipeline.main(["--demo", "--no-ai", "--today", "2026-12-06", "--user", "Anna", "--note-enc", note, "--site", str(site)]) == 0
+    assert crypto.load_encrypted(site / "u" / "anna" / "store.enc", "pw-anna")["notes"]["2026-12-06"] == "tired"
+    assert not (site / "u" / "max").exists()
+    assert pipeline.main(["--demo", "--no-ai", "--today", "2026-12-06", "--site", str(site)]) == 0  # daily run: everyone
+    assert crypto.load_encrypted(site / "u" / "max" / "store.enc", "pw-max")["config"]["user"] == "max"
+    assert pipeline.main(["--demo", "--no-ai", "--user", "nobody"]) == 2
