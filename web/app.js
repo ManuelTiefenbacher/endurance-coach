@@ -403,6 +403,7 @@ function render(data) {
   safe("section summaries", () => renderSummaries(s, coach, acts, data.mood || {}));
   safe("spotlight", () => renderSpotlight(s.events || [], coach.race_outlook || [], s.today));
   safe("coach", () => renderCoach(coach));
+  safe("form", () => renderForm(s, coach));
   safe("plan", () => renderPlan(coach.plan || []));
   safe("kpis", () => renderKpis(s, daily, data));
   safe("calendar", () => renderCalendar(acts, [coach.today, ...(coach.plan || [])].filter(Boolean), s.today));
@@ -415,6 +416,7 @@ function render(data) {
   hydrateSrc();
   const trend = () => safe("outlook trend", () => renderOutlookTrend(data));
   $("#ol-more")?.addEventListener("toggle", (e) => { if (e.target.open && window.Chart) trend(); });
+  lazy["sec-coach"] = () => safe("form chart", () => renderFormChart(s));
   lazy["sec-data"] = () => safe("charts", () => renderCharts(s, daily, data));
   lazy["sec-event"] = () => { safe("prediction trend", () => renderPredTrend(data)); if ($("#ol-more")?.open) trend(); };
   const draw = () => Object.entries(lazy).forEach(([id, fn]) => $(`#${id}`)?.open && fn());
@@ -427,6 +429,7 @@ function renderSummaries(s, coach, acts, moods) {
   const r = coach.readiness || {};
   const pill = (t, cls = "") => `<span class="sx ${cls}">${t}</span>`;
   $("#x-coach").innerHTML = pill(`${r.score ?? "–"}`, `st-${esc(r.status || "")}`) + `<span class="sx-t">${esc(coach.headline || "")}</span>`
+    + (s.form ? pill(`form · ${esc((FORM_META[s.form.state] || [s.form.state])[0])}`, `fm-${esc(s.form.state)}`) : "")
     + (coach.today ? pill(`${esc(coach.today.sport)} · ${fmtMin(coach.today.duration_min)}`) : "");
   const pats = coach.patterns || [], tips = coach.health_tips || [];
   $("#x-health").innerHTML = pill(`${pats.length} patterns`) + pill(`${tips.length} tips`) + `<span class="sx-t">${esc(pats[0]?.finding || tips[0]?.tip || "")}</span>`;
@@ -1264,3 +1267,62 @@ document.addEventListener("click", async (e) => {
     runJob(job);
   } catch (ex) { feelError(ex, { kind: "garmin" }); }
 });
+
+// ------------------------------------------------------------------ form tracking
+const FORM_META = {
+  building: ["Building", "#2fa866", "↗"], fresh: ["Fresh", "#4cc2ff", "★"], maintaining: ["Maintaining", "#8a96a3", "→"],
+  detraining: ["Detraining", "#ffb257", "↘"], overreaching: ["Overreaching", "#ff4d4d", "⚠"],
+};
+
+function renderForm(s, coach) {
+  const f = s.form, el = $("#form-card");
+  el.hidden = !f;
+  if (!f) return;
+  const [label, col, icon] = FORM_META[f.state] || [f.state, "#8a96a3", "•"];
+  const sign = (v, d = 1) => (v == null ? "–" : `${v > 0 ? "+" : ""}${Number(v).toFixed(d)}`);
+  const cls = (v, good) => (v == null || v === 0 ? "" : (v > 0) === good ? "good" : "bad");
+  const loadDiff = f.load_prev_7d ? Math.round((f.load_7d / f.load_prev_7d - 1) * 100) : null;
+  const stat = (k, v, sub, c = "") => `<div class="fm-s"><span class="muted">${k}</span><b class="${c}">${v}</b><span class="small muted">${sub}</span></div>`;
+  const ai = coach.form || {};
+  const aiSrc = coach.source === "fallback" ? "script" : "ai";
+  el.style.setProperty("--fc", col);
+  el.innerHTML = `
+    <h2>Form tracking <span class="hint">fitness form · last 4 weeks</span> ${info("pmc")} ${src("script")}</h2>
+    <div class="fm-grid">
+      <div class="fm-left">
+        <div class="fm-state"><span class="fm-ic">${icon}</span><div><b>${esc(label)}</b><div class="small">${esc(f.meaning)}</div></div></div>
+        <div class="fm-stats">
+          ${stat(`Fitness ${info("ctl")}`, sign(f.ctl_change_7d), `CTL ${num(f.ctl)} · 7 d (${sign(f.ctl_change_28d)} 28 d)`, cls(f.ctl_change_7d, true))}
+          ${stat(`Form ${info("tsb")}`, num(f.tsb), f.tsb < -25 ? "overreaching" : f.tsb < -10 ? "productive fatigue" : f.tsb > 5 ? "fresh" : "neutral", f.tsb < -25 ? "bad" : f.tsb > 5 ? "good" : "")}
+          ${stat(`Load 7 d ${info("load")}`, num(f.load_7d), loadDiff == null ? "" : `${sign(loadDiff, 0)} % vs prev. week`, loadDiff > 15 ? "bad" : "")}
+          ${stat(`Load ratio ${info("acwr")}`, f.acwr == null ? "–" : f.acwr.toFixed(2), "sweet spot 0.8–1.3", f.acwr == null ? "" : f.acwr > 1.5 ? "bad" : f.acwr >= 0.8 && f.acwr <= 1.3 ? "good" : "")}
+          ${f.hrv_vs_baseline_pct != null ? stat(`HRV ${info("hrv")}`, `${sign(f.hrv_vs_baseline_pct)} %`, "7 d vs baseline", f.hrv_vs_baseline_pct < -7 ? "bad" : f.hrv_vs_baseline_pct >= 0 ? "good" : "") : ""}
+          ${f.sleep_h_7d != null ? stat("Sleep", `${num(f.sleep_h_7d, 1)} h`, "Ø 7 d", f.sleep_h_7d < 7 ? "bad" : "") : ""}
+        </div>
+        <div class="chart fm-chart"><canvas id="chart-form"></canvas></div>
+      </div>
+      <div class="fm-right">
+        <div class="ph">How your form developed ${src(aiSrc, { mini: true })}</div>
+        <div class="small fm-sum">${esc(ai.summary || f.meaning)}</div>
+        <div class="ph">Focus for the next days – most progress ${src(aiSrc, { mini: true })}</div>
+        <ol class="fm-focus">${(ai.focus_next_days || []).map((x) => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>Appears with the next coach update.</li>"}</ol>
+      </div>
+    </div>`;
+}
+
+function renderFormChart(s) {
+  const series = (s.fitness?.series || []).slice(-28);
+  if (!series.length || !$("#chart-form")) return;
+  chart("chart-form", {
+    data: {
+      labels: series.map((x) => dateLabel(x.date)),
+      datasets: [
+        { type: "bar", label: "Form (TSB)", data: series.map((x) => x.tsb), order: 3, borderRadius: 2,
+          backgroundColor: series.map((x) => (x.tsb < -25 ? "rgba(255,77,77,.55)" : x.tsb < -10 ? "rgba(255,178,87,.5)" : x.tsb > 5 ? "rgba(76,194,255,.5)" : "rgba(138,150,163,.45)")) },
+        { type: "line", label: "Fitness (CTL)", data: series.map((x) => x.ctl), borderColor: COLORS.bike, tension: .3, pointRadius: 0, borderWidth: 2.5 },
+        { type: "line", label: "Fatigue (ATL)", data: series.map((x) => x.atl), borderColor: COLORS.run, tension: .3, pointRadius: 0, borderDash: [4, 3] },
+      ],
+    },
+    options: { scales: { x: { ticks }, y: { title: { display: true, text: "CTL / ATL / TSB" } } } },
+  });
+}

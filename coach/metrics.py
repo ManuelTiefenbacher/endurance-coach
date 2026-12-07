@@ -504,6 +504,52 @@ def detect_patterns(daily: dict[str, dict], loads: dict[str, float], today: date
     }
 
 
+# ---------------------------------------------------------------- form
+
+FORM_STATES = {
+    "overreaching": "Fatigue is far above fitness - absorb the load before adding more.",
+    "building": "Fitness is rising with productive fatigue - keep stacking consistent sessions.",
+    "detraining": "Fitness is slipping - add volume back gradually.",
+    "fresh": "Well rested - a good moment for a key session or a step up in load.",
+    "maintaining": "Fitness is stable - add a stimulus to make progress.",
+}
+
+
+def form_status(series: list[dict[str, Any]], trends: dict[str, Any]) -> dict[str, Any] | None:
+    """Rule-based fitness form over the last days: CTL trend, fatigue, balance and recovery signals."""
+    if not series:
+        return None
+    cur = series[-1]
+
+    def ago(days: int) -> dict[str, Any]:
+        return series[-1 - days] if len(series) > days else series[0]
+
+    ctl, atl, tsb = cur["ctl"], cur["atl"], cur["tsb"]
+    d7, d28 = round(ctl - ago(7)["ctl"], 1), round(ctl - ago(28)["ctl"], 1)
+    acwr = round(atl / ctl, 2) if ctl else None
+    if tsb < -25 or (acwr and acwr > 1.5):
+        state = "overreaching"
+    elif d7 >= 1:
+        state = "building"
+    elif d7 <= -1:
+        state = "detraining"
+    elif tsb > 10:
+        state = "fresh"
+    else:
+        state = "maintaining"
+    m = trends.get("metrics", {})
+    hrv, rhr, sleep = m.get("hrv") or {}, m.get("rhr") or {}, m.get("sleep_h") or {}
+    return {
+        "state": state, "meaning": FORM_STATES[state],
+        "ctl": ctl, "atl": atl, "tsb": tsb, "acwr": acwr, "ctl_change_7d": d7, "ctl_change_28d": d28,
+        "load_7d": round(sum(x.get("load") or 0 for x in series[-7:])),
+        "load_prev_7d": round(sum(x.get("load") or 0 for x in series[-14:-7])),
+        "hrv_vs_baseline_pct": round((hrv["d7"] / hrv["d28"] - 1) * 100, 1) if hrv.get("d7") and hrv.get("d28") else None,
+        "rhr_vs_baseline": round(rhr["d7"] - rhr["d28"], 1) if rhr.get("d7") and rhr.get("d28") else None,
+        "sleep_h_7d": sleep.get("d7"),
+    }
+
+
 # ---------------------------------------------------------------- summary
 
 
@@ -540,6 +586,7 @@ def build_summary(store: dict[str, Any], config: dict[str, Any], today: date, hi
         "events": events,
         "focus_event": focus_event(events),
         "readiness_heuristic": heuristic_readiness(today_rec, trends, current.get("tsb")),
+        "form": form_status(series, trends),
         "patterns": detect_patterns(daily, loads, today),
         "latest_vo2max": {
             "run": next((daily[d]["vo2max_run"] for d in sorted(daily, reverse=True) if daily[d].get("vo2max_run")), None),

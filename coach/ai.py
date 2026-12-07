@@ -56,6 +56,18 @@ COACH_SCHEMA = {
             "required": ["score", "status", "summary"],
             "additionalProperties": False,
         },
+        "form": {
+            "type": "object",
+            "description": "Fitness form tracking: how form developed over the past ~2 weeks and how to progress most next",
+            "properties": {
+                "summary": {"type": "string", "description": "2-3 sentences on the form trend of the past days with numbers "
+                                                             "(fitness/CTL change, fatigue, TSB, HRV/sleep) and what it means"},
+                "focus_next_days": {"type": "array", "items": {"type": "string"},
+                                    "description": "2-4 concrete levers for the most progress over the next 3-5 days"},
+            },
+            "required": ["summary", "focus_next_days"],
+            "additionalProperties": False,
+        },
         "today": WORKOUT_SCHEMA,
         "today_alternative": {
             **WORKOUT_SCHEMA,
@@ -120,7 +132,7 @@ COACH_SCHEMA = {
             },
         },
     },
-    "required": ["headline", "today_focus", "readiness", "today", "today_alternative", "plan", "weekly_focus", "health_tips",
+    "required": ["headline", "today_focus", "readiness", "form", "today", "today_alternative", "plan", "weekly_focus", "health_tips",
                  "warnings", "patterns", "race_outlook"],
     "additionalProperties": False,
 }
@@ -147,6 +159,9 @@ data (e.g. weak sleep -> sleep routine, low strength frequency -> strength). Use
 forecast. Never present them as my expected result or compare them to the goal as if they were. In race_outlook use \
 `projected` for the realistic race-day range (current fitness + typical gains over the weeks left in the remaining \
 phases) and judge on_track from that; mention today's Garmin value only as the starting point.
+- form: use form_status (script-computed state, CTL change 7/28 d, ATL, TSB, load ratio, HRV/RHR vs baseline) and \
+fitness_last_14d to explain how my form developed and give the levers for the most progress in the next 3-5 days \
+(e.g. absorb load, nail one key session, add volume, sleep), consistent with the plan.
 - today_alternative: an equivalent option for today in the other main sport (ride instead of run, run instead of \
 ride; swap impact for non-impact when legs are sore) with comparable duration/intensity and its own HR/power/pace targets.
 - today_focus: pick the ONE lever with the biggest payoff today for long-term performance and for feeling better \
@@ -218,6 +233,7 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
         "focus_event": summary["focus_event"],
         "fitness_now": summary["fitness"]["current"],
         "fitness_last_14d": summary["fitness"]["series"][-14:],
+        "form_status": summary.get("form"),
         "weekly_volume_last_8w": summary["weekly_volume"][-8:],
         "recovery_trends": summary["recovery"],
         "patterns_last_8w": summary.get("patterns"),
@@ -387,6 +403,22 @@ def _rest_or(sport: str, title: str, minutes: int, intensity: str, structure: st
     }
 
 
+FORM_FOCUS = {
+    "overreaching": ["Two to three easy or rest days until TSB is above -20", "Sleep 8+ h and eat enough carbs", "No intensity until HRV is back at baseline"],
+    "building": ["Keep the weekly load rise below ~10 %", "Protect the key session and keep the rest truly easy", "Prioritise sleep to absorb the load"],
+    "detraining": ["Add one extra easy session or extend the long run by 10-15 min", "Get back to a consistent weekly rhythm", "Increase load gradually, max ~10 % per week"],
+    "fresh": ["Use the freshness for a quality session (tempo or intervals)", "Step up weekly volume slightly", "Keep the long session in the plan"],
+    "maintaining": ["Add a small stimulus: +10 % volume or one quality session", "Keep easy days easy", "Stay consistent - fitness comes from weeks, not single days"],
+}
+
+
+def _fallback_form(form: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not form:
+        return None
+    return {"summary": f"{form['meaning']} Fitness (CTL) {form['ctl_change_7d']:+} in 7 days and {form['ctl_change_28d']:+} in 28 days; "
+                       f"form (TSB) {form['tsb']}.", "focus_next_days": FORM_FOCUS[form["state"]]}
+
+
 def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[str, Any]:
     """Deterministic advice when the AI is unavailable."""
     score = summary["readiness_heuristic"]
@@ -431,5 +463,6 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
         "warnings": flags,
         "patterns": patterns,
         "race_outlook": [],
+        "form": _fallback_form(summary.get("form")),
         "source": "fallback",
     }

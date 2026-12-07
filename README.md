@@ -90,6 +90,9 @@ The workflow is capped at 25 minutes (20 for the sync/coach step); the AI gets a
   every other numeric Garmin field), pick a custom date range or preset, optionally smooth (7-day average)
   or normalise (0–100 % of each series' range, to compare shapes). Each unit gets its own axis; tooltips
   show raw values and your note for that day.
+- **Form tracking** (top of Coach) classifies your form from the last 4 weeks (building, fresh, maintaining,
+  detraining, overreaching) using CTL change, TSB, load ratio, weekly load, HRV and sleep. The AI explains the
+  trend and lists the levers for the most progress in the next days.
 - **Charts** label the latest value of every line and the total of each stacked bar; the Race outlook
   panel always shows Garmin's predicted marathon/half times over the last 120 days against your goal.
 - **Training calendar**: the last 10 weeks with load per day, weekly totals and planned sessions.

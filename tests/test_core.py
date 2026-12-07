@@ -375,3 +375,14 @@ def test_send_to_garmin_schedules_and_replaces(monkeypatch):
     assert ("delete", 12) in calls and store["garmin_push"]["k"]["id"] == "b"
     bad = pipeline.send_to_garmin(store, date(2026, 5, 4), {"id": "c", "key": "r", "workout": {**w, "sport": "rest"}}, client_factory=Fake)
     assert "cannot be sent" in bad["error"]
+
+
+def test_form_status_states():
+    def series(ctls, tsb=-5):
+        return [{"date": str(i), "ctl": c, "atl": c + 5, "tsb": tsb, "load": 50} for i, c in enumerate(ctls)]
+
+    assert metrics.form_status(series([40 + i * 0.3 for i in range(30)]), {})["state"] == "building"
+    assert metrics.form_status(series([50 - i * 0.3 for i in range(30)]), {})["state"] == "detraining"
+    assert metrics.form_status(series([50] * 30, tsb=-30), {})["state"] == "overreaching"
+    f = metrics.form_status(series([50] * 30, tsb=12), {"metrics": {"hrv": {"d7": 55, "d28": 60}}})
+    assert f["state"] == "fresh" and f["hrv_vs_baseline_pct"] == -8.3 and f["ctl_change_7d"] == 0
