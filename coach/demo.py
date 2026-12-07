@@ -97,6 +97,7 @@ def generate(days: int = 150, today: date | None = None, seed: int = 7) -> dict[
                                 "intensity": "rest", "structure": "", "purpose": ""}),
             } for i in range(21, 0, -1)
         },
-        "fuel": {(today - timedelta(days=i)).isoformat(): {"food": 2 + (i * 5) % 4, "drink": 2 + (i * 3 + 1) % 4} for i in range(40, -1, -1) if i % 4},
+        "fuel": {(today - timedelta(days=i)).isoformat(): {"food": ("right", "right", "too_little", "right", "unhealthy", "too_much")[i % 6],
+                                                       "drink": ("right", "too_little", "right", "nothing", "right")[i % 5]} for i in range(40, -1, -1) if i % 4},
         "mood": {(today - timedelta(days=i)).isoformat(): 2 + (i * 7 + i // 5) % 4 for i in range(60, -1, -1) if i % 3},
     }

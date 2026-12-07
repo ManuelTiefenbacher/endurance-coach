@@ -153,8 +153,9 @@ stress or high load is a sign of non-functional overreaching - mention it and re
 - Give concrete, executable workouts: warm-up, main set, cool-down with pace (min/km), HR (bpm) and/or power targets \
 taken from training_zones (heart-rate zones from the lactate threshold, threshold pace zones, power zones from FTP) \
 and goal paces; name the zone, e.g. "endurance zone 2 (138-146 bpm)". Respect availability, rest day and constraints.
-- athlete_fuel_last_28d is a rough self-rating of how well the athlete ate (food) and drank (drink) per day, \
-1 poorly - 5 very well; no calorie counts. Relate low values to energy, recovery, Heart Rate Variability (HRV) and \
+- athlete_fuel_last_28d is a rough daily feeling of how the athlete ate (food) and drank (drink): "nothing", \
+"too_little", "right", "too_much" or "unhealthy" (nothing healthy); no calorie counts. Under-fuelling or not drinking \
+before hard or long sessions matters most. Relate low values to energy, recovery, Heart Rate Variability (HRV) and \
 session quality and give practical nutrition/hydration tips when they matter.
 - illness_check compares resting heart rate, Heart Rate Variability (HRV), breathing rate, stress and notes with the \
 personal baseline. If level is "high", plan rest or only very easy movement and say why; if "elevated", keep today \

@@ -129,8 +129,8 @@ own password), so every user can start workflow runs, but nobody can decrypt ano
   sparklines for exact daily values, with min/max at the right and the average (Ø, dashed line) at the left.
 - **Mood**: tap one of the five faces (1 awful – 5 great) next to the feeling box. It is stored per day,
   shown in the *Mood · Body Battery · Stress* chart and in Compare data, and the AI relates it to your data.
-- **Ate / Drank**: two quick 1–5 ratings (1 poorly – 5 very well) of how well you ate and drank today – a rough
-  feeling, no calorie counting. Shown in the mood chart and in Compare data; the AI relates them to energy and recovery.
+- **Ate / Drank**: tap how you ate and drank today – *Nothing, Too little, Felt right, Too much, Nothing healthy* –
+  a rough feeling, no calorie counting. Shown in the mood chart and in Compare data; the AI relates them to energy and recovery.
 - **Planned vs done** (Coach section): the last 14 days of planned sessions against your Garmin activities
   (✓ done, ◐ partly, ✗ missed, rest), weekly completion rates and a 28-day rate. When many sessions are missed
   the AI makes the plan more realistic.

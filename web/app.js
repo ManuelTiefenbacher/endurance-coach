@@ -5,6 +5,8 @@ const COLORS = { run: "#ff7a45", bike: "#4cc2ff", swim: "#34d1bf", strength: "#b
 const charts = {};
 const configs = {};  // raw chart configs, reused by the enlarge dialog
 const MOOD_EMOJI = ["", "😫", "😕", "😐", "🙂", "😄"];
+const FUEL_META = { nothing: ["Nothing", 1], too_little: ["Too little", 3], right: ["Felt right", 5], too_much: ["Too much", 3], unhealthy: ["Nothing healthy", 2] };
+const fuelScore = (v) => FUEL_META[v]?.[1] ?? null;  // for charts: 5 = felt right, lower = further off
 const MOOD_COLORS = { 1: "#ff6262", 2: "#ff9a52", 3: "#f0b445", 4: "#8fd16a", 5: "#3ecf7a" };
 
 // ------------------------------------------------------------------ helpers
@@ -252,8 +254,8 @@ $("#feel").addEventListener("submit", async (e) => {
   if (!dispatch || $("#feel-send").disabled) return;
   const note = $("#feel-text").value.trim();
   const mood = Number($("#mood .on")?.dataset.mood) || null;
-  const food = Number($('#feel .fuel[data-k="food"] .on')?.dataset.v) || null;
-  const drink = Number($('#feel .fuel[data-k="drink"] .on')?.dataset.v) || null;
+  const food = $('#feel .fuel[data-k="food"] .on')?.dataset.v || null;
+  const drink = $('#feel .fuel[data-k="drink"] .on')?.dataset.v || null;
   setBusy(true);
   progress(2, "Sending to the coach…", "", "feel");
   try {
@@ -475,9 +477,9 @@ function renderSummaries(s, coach, acts, moods, fuel = {}) {
   const m = s.recovery?.metrics || {}, f = s.fitness?.current || {};
   const mood7 = lastDays({}, 7, s.today).map((x) => moods[x.date]).filter((v) => v != null);
   const moodAvg = mood7.length ? mood7.reduce((a, b) => a + b, 0) / mood7.length : null;
-  const avg7 = (k) => { const v = lastDays({}, 7, s.today).map((x) => fuel[x.date]?.[k]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
-  $("#x-data").innerHTML = [["HRV", m.hrv?.d7, "ms"], ["RHR", m.rhr?.d7, ""], ["Sleep", m.sleep_h?.d7, "h", 1], ["CTL", f.ctl, ""], ["TSB", f.tsb, ""], ["Mood", moodAvg, MOOD_EMOJI[Math.round(moodAvg)] || "", 1], ["Ate", avg7("food"), "/5", 1], ["Drank", avg7("drink"), "/5", 1]]
-    .filter(([, v]) => v != null).map(([k, v, u, d]) => pill(`${k} <b>${num(v, d || 0)}</b>${u ? " " + u : ""}`)).join("");
+  const right7 = (k) => { const v = lastDays({}, 7, s.today).map((x) => fuel[x.date]?.[k]).filter((x) => FUEL_META[x]); return v.length ? `${v.filter((x) => x === "right").length}/${v.length}` : null; };
+  $("#x-data").innerHTML = [["HRV", m.hrv?.d7, "ms"], ["RHR", m.rhr?.d7, ""], ["Sleep", m.sleep_h?.d7, "h", 1], ["CTL", f.ctl, ""], ["TSB", f.tsb, ""], ["Mood", moodAvg, MOOD_EMOJI[Math.round(moodAvg)] || "", 1], ["Ate right", right7("food"), "days"], ["Drank right", right7("drink"), "days"]]
+    .filter(([, v]) => v != null).map(([k, v, u, d]) => pill(`${k} <b>${typeof v === "string" ? v : num(v, d || 0)}</b>${u ? " " + u : ""}`)).join("");
   const wk = (s.weekly_volume || []).at(-1) || {};
   const last = acts[0];
   $("#x-acts").innerHTML = pill(`this week <b>${num(wk.total_hours, 1)} h</b>`)
@@ -1019,8 +1021,8 @@ function renderCharts(s, daily, data = {}) {
       labels: d60.map((x) => dateLabel(x.date)),
       datasets: [
         { type: "bar", label: "Mood", data: d60.map((x) => moods[x.date] ?? null), backgroundColor: d60.map((x) => MOOD_COLORS[moods[x.date]] || "transparent"), borderRadius: 2, yAxisID: "y", order: 3 },
-        { type: "line", label: "Ate (1–5)", data: d60.map((x) => fuel[x.date]?.food ?? null), borderColor: "#e58bd8", spanGaps: true, tension: .3, yAxisID: "y", pointRadius: 2 },
-        { type: "line", label: "Drank (1–5)", data: d60.map((x) => fuel[x.date]?.drink ?? null), borderColor: "#5fd4d0", spanGaps: true, tension: .3, yAxisID: "y", pointRadius: 2 },
+        { type: "line", label: "Ate", fuelKey: "food", data: d60.map((x) => fuelScore(fuel[x.date]?.food)), borderColor: "#e58bd8", spanGaps: true, tension: .3, yAxisID: "y", pointRadius: 2 },
+        { type: "line", label: "Drank", fuelKey: "drink", data: d60.map((x) => fuelScore(fuel[x.date]?.drink)), borderColor: "#5fd4d0", spanGaps: true, tension: .3, yAxisID: "y", pointRadius: 2 },
         { type: "line", label: "Body Battery high", data: d60.map((x) => x.bb_high ?? null), borderColor: COLORS.bike, spanGaps: true, tension: .3, yAxisID: "y1" },
         { type: "line", label: "Stress avg", data: d60.map((x) => x.stress_avg ?? null), borderColor: COLORS.amber, spanGaps: true, tension: .3, yAxisID: "y1" },
       ],
@@ -1029,7 +1031,8 @@ function renderCharts(s, daily, data = {}) {
       scales: { x: { ticks }, y: { min: 0, max: 5, ticks: { stepSize: 1, callback: (v) => MOOD_EMOJI[v] || "" }, title: { display: true, text: "mood" } },
         y1: { position: "right", min: 0, max: 100, grid: { display: false }, title: { display: true, text: "score" } } },
       plugins: { tooltip: { callbacks: {
-        label: (c) => c.dataset.label === "Mood" ? `Mood: ${c.parsed.y} ${MOOD_EMOJI[c.parsed.y] || ""}` : `${c.dataset.label}: ${c.parsed.y}`,
+        label: (c) => c.dataset.label === "Mood" ? `Mood: ${c.parsed.y} ${MOOD_EMOJI[c.parsed.y] || ""}`
+          : c.dataset.fuelKey ? `${c.dataset.label}: ${FUEL_META[fuel[d60[c.dataIndex].date]?.[c.dataset.fuelKey]]?.[0] || "–"}` : `${c.dataset.label}: ${c.parsed.y}`,
         footer: (items) => wrapText(notes[d60[items[0]?.dataIndex]?.date]),
       } } },
     },
@@ -1083,7 +1086,8 @@ const METRICS = [
   ["stress_avg", "Stress avg", "score", "Recovery"],
   ["sleep_h", "Sleep duration", "h", "Sleep"], ["sleep_deep_h", "Deep sleep", "h", "Sleep"], ["sleep_rem_h", "REM sleep", "h", "Sleep"],
   ["sleep_light_h", "Light sleep", "h", "Sleep"], ["sleep_score", "Sleep score", "score", "Sleep"], ["sleep_start", "Bedtime", "clock", "Sleep"],
-  ["mood", "Mood check-in (1–5)", "mood", "You"], ["food", "Ate well (1–5)", "mood", "You"], ["drink", "Drank well (1–5)", "mood", "You"],
+  ["mood", "Mood check-in (1–5)", "mood", "You"], ["food", "Eating (5 felt right · 3 too little/much · 2 nothing healthy · 1 nothing)", "mood", "You"],
+  ["drink", "Drinking (5 felt right · 3 too little/much · 2 nothing healthy · 1 nothing)", "mood", "You"],
   ["load", "Daily load", "load", "Training"], ["ctl", "CTL fitness", "CTL/ATL/TSB", "Training"], ["atl", "ATL fatigue", "CTL/ATL/TSB", "Training"],
   ["tsb", "TSB form", "CTL/ATL/TSB", "Training"], ["h_total", "Training time", "h/day", "Training"], ["h_run", "Run time", "h/day", "Training"],
   ["h_bike", "Bike time", "h/day", "Training"], ["h_swim", "Swim time", "h/day", "Training"], ["km_run", "Run distance", "km", "Training"],
@@ -1109,7 +1113,7 @@ function buildCompare(data) {
     if (x?.sleep_light_h == null && x?.sleep_h != null) put("sleep_light_h", d, Math.max(0, x.sleep_h - (x.sleep_deep_h || 0) - (x.sleep_rem_h || 0)));
   });
   Object.entries(data.mood || {}).forEach(([d, v]) => put("mood", d, v));
-  Object.entries(data.fuel || {}).forEach(([d, v]) => { put("food", d, v?.food); put("drink", d, v?.drink); });
+  Object.entries(data.fuel || {}).forEach(([d, v]) => { put("food", d, fuelScore(v?.food)); put("drink", d, fuelScore(v?.drink)); });
   (data.summary?.fitness?.series || []).forEach((x) => ["load", "ctl", "atl", "tsb"].forEach((k) => put(k, x.date, x[k])));
   Object.entries(data.race_prediction_history || {}).forEach(([d, x]) => ["marathon_s", "half_s", "10k_s", "5k_s"].forEach((k) => put(k, d, x?.[k])));
   const add = (k, d, v) => { (vals[k] ||= {})[d] = (vals[k][d] || 0) + v; };

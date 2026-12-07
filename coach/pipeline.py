@@ -104,6 +104,13 @@ def parse_mood(value: Any) -> int | None:
     return mood if 1 <= mood <= 5 else None
 
 
+FUEL_CHOICES = ("nothing", "too_little", "right", "too_much", "unhealthy")
+
+
+def parse_fuel(value: Any) -> str | None:
+    return value if value in FUEL_CHOICES else None
+
+
 def prune(store: dict[str, Any], today: date) -> None:
     cutoff = (today - timedelta(days=RETENTION_DAYS)).isoformat()
     store["daily"] = {d: v for d, v in store.get("daily", {}).items() if d >= cutoff}
@@ -328,14 +335,18 @@ def run_user(user: User, args: argparse.Namespace) -> int:
             sent = crypto.decrypt_json(json.loads(args.note_enc), password)
             note = str(sent.get("note") or "").strip() or note
             mood = parse_mood(sent.get("mood")) or mood
-            fuel = {k: v for k in ("food", "drink") if (v := parse_mood(sent.get(k)))}
+            fuel = {k: v for k in ("food", "drink") if (v := parse_fuel(sent.get(k)))}
         except Exception as exc:  # noqa: BLE001
             log.warning("Could not decrypt the dashboard note: %s", exc)
     if note:
         store.setdefault("notes", {})[today.isoformat()] = note[:1000]
     if mood:
         store.setdefault("mood", {})[today.isoformat()] = mood
-    if fuel:  # rough self-rating 1-5 of eating and drinking today
+    for d, f in list((store.get("fuel") or {}).items()):  # drop the short-lived 1-5 ratings
+        store["fuel"][d] = {k: v for k, v in f.items() if parse_fuel(v)}
+        if not store["fuel"][d]:
+            del store["fuel"][d]
+    if fuel:  # rough feeling of eating and drinking today
         store.setdefault("fuel", {}).setdefault(today.isoformat(), {}).update(fuel)
 
     if args.garmin_enc.strip():

@@ -432,12 +432,12 @@ dialog.modal::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(2px);
 .who { font-size: .8rem; color: var(--muted); white-space: nowrap; }
 
 /* ---- food / drink check-in */
-.fuel { display: flex; align-items: center; gap: 2px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
-.fuel button { background: transparent; border: 1px solid transparent; color: var(--muted); min-width: 22px; padding: 3px 4px; font: 600 .8rem system-ui, sans-serif; border-radius: 6px; cursor: pointer; }
+.fuel { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.fuel button { background: transparent; border: 1px solid transparent; color: var(--muted); padding: 3px 5px; font: 600 .72rem system-ui, sans-serif; white-space: nowrap; border-radius: 6px; cursor: pointer; }
 .fuel button:hover { color: var(--text); }
 .fuel button.on { color: #0b0f14; border-color: var(--accent); }
-.fuel button.on[data-v="1"] { background: #ff6262; } .fuel button.on[data-v="2"] { background: #ff9a52; } .fuel button.on[data-v="3"] { background: #f0b445; }
-.fuel button.on[data-v="4"] { background: #8fd16a; } .fuel button.on[data-v="5"] { background: #3ecf7a; }
+.fuel button.on[data-v="nothing"] { background: #ff6262; } .fuel button.on[data-v="unhealthy"] { background: #ff9a52; }
+.fuel button.on[data-v="too_little"], .fuel button.on[data-v="too_much"] { background: #f0b445; } .fuel button.on[data-v="right"] { background: #3ecf7a; }
 .fuel.busy { pointer-events: none; opacity: .55; }
 .fuel[hidden] { display: none; }
 
