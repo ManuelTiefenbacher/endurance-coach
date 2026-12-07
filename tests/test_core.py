@@ -402,8 +402,7 @@ def test_users_have_separate_data_and_secrets(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "CONFIG_DIR", cfg)
     monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path / "data")
     monkeypatch.setenv("DASHBOARD_PASSWORD", "pw-max")  # plain name: only for the primary user
-    monkeypatch.setenv("SECRETS_JSON", json.dumps({"DASHBOARD_PASSWORD_ANNA": "pw-anna"}))
-    monkeypatch.delenv("DASHBOARD_PASSWORD_ANNA", raising=False)
+    monkeypatch.setenv("DASHBOARD_PASSWORD_ANNA", "pw-anna")
     monkeypatch.delenv("DISPATCH_TOKEN", raising=False)
     assert pipeline.list_users() == ["anna", "max"] and pipeline.primary_user() == "max"
 

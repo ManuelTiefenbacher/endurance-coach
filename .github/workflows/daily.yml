@@ -61,7 +61,8 @@ jobs:
       - name: Sync Garmin, compute metrics, ask the coach
         timeout-minutes: 40   # all users in the daily run; a dashboard request processes one user
         env:
-          SECRETS_JSON: ${{ toJSON(secrets) }}   # per-user secrets like DASHBOARD_PASSWORD_<USER>
+          # Primary user (manuel). Every further user needs their three suffixed secrets listed here, e.g.
+          #   DASHBOARD_PASSWORD_ANNA / GARMIN_TOKENS_ANNA / GARMIN_TOKEN_KEY_ANNA: ${{ secrets.<same name> }}
           DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
           GARMIN_TOKENS: ${{ secrets.GARMIN_TOKENS }}
           GARMIN_TOKEN_KEY: ${{ secrets.GARMIN_TOKEN_KEY }}

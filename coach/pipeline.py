@@ -4,8 +4,8 @@ Usage:
     python -m coach.pipeline [--user ID] [--days N] [--note "felt tired"] [--no-ai] [--demo] [--site _site]
 
 Users: one config/users/<id>.yaml per user (<id> = dashboard login name). Data lives in data/<id>/.
-Per-user secrets carry the upper-case user suffix, e.g. DASHBOARD_PASSWORD_ANNA; the user marked
-`primary: true` may also use the plain names. In GitHub Actions all secrets arrive as SECRETS_JSON.
+Per-user secrets carry the upper-case user suffix, e.g. DASHBOARD_PASSWORD_ANNA (list them in the
+workflow env); the user marked `primary: true` may also use the plain names.
 
 Environment (per user):
     DASHBOARD_PASSWORD   required - encrypts the user's data store; typed into the dashboard
@@ -67,13 +67,6 @@ def load_config(user: str | None = None) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
-def _secret_bag() -> dict[str, Any]:
-    try:
-        return json.loads(os.getenv("SECRETS_JSON") or "{}")
-    except ValueError:
-        return {}
-
-
 @dataclass
 class User:
     id: str
@@ -82,9 +75,8 @@ class User:
 
     def secret(self, name: str) -> str | None:
         """NAME_<ID> first; the primary user may also use the plain NAME (single-user setup)."""
-        bag = _secret_bag()
         keys = [f"{name}_{self.id.upper().replace('-', '_')}"] + ([name] if self.config.get("primary") else [])
-        return next((v for k in keys if (v := os.getenv(k) or bag.get(k))), None)
+        return next((v for k in keys if (v := os.getenv(k))), None)
 
     @property
     def password(self) -> str | None:

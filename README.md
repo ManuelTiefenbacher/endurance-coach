@@ -85,6 +85,8 @@ The user with `primary: true` (manuel) can keep the plain secret names. Shared: 
 Copy-Item config\users\_template.yaml config\users\anna.yaml          # fill in profile + events, commit + push
 .\.venv\Scripts\python scripts\garmin_login.py --user anna          # her Garmin login (MFA) -> GARMIN_TOKENS_ANNA + GARMIN_TOKEN_KEY_ANNA
 gh secret set DASHBOARD_PASSWORD_ANNA                                 # her dashboard password
+# .github/workflows/daily.yml, step "Sync Garmin...", env: add the three secrets, e.g.
+#   DASHBOARD_PASSWORD_ANNA: ${{ secrets.DASHBOARD_PASSWORD_ANNA }}  (same for GARMIN_TOKENS_ANNA, GARMIN_TOKEN_KEY_ANNA)
 gh workflow run daily.yml -f user=anna -f days=120                    # first sync (backfill)
 ```
 
