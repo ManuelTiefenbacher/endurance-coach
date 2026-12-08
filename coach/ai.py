@@ -171,9 +171,12 @@ data (e.g. weak sleep -> sleep routine, low strength frequency -> strength). Use
 forecast. Never present them as my expected result or compare them to the goal as if they were. In race_outlook use \
 `projected` for the realistic race-day range (current fitness + typical gains over the weeks left in the remaining \
 phases) and judge on_track from that; mention today's Garmin value only as the starting point.
-- form: use form_status (script-computed state, CTL change 7/28 d, ATL, TSB, load ratio, HRV/RHR vs baseline) and \
-fitness_last_14d to explain how my form developed and give the levers for the most progress in the next 3-5 days \
-(e.g. absorb load, nail one key session, add volume, sleep), consistent with the plan.
+- form: use form_status (script-computed state, CTL change 7/28 d, ATL, TSB, load ratio, HRV/RHR vs baseline, \
+fuel_7d = eating/drinking score of the last 7 days) and fitness_last_14d to explain how my form developed and give the \
+levers for the most progress in the next 3-5 days (e.g. absorb load, nail one key session, add volume, sleep), \
+consistent with the plan. Treat eating and drinking as a factor for form: when fuel_7d effect is "limits", say that \
+under-fuelling / poor food or drinks likely slows recovery and fitness gains (or explains a dip) and make better \
+eating/drinking one of the levers; when it "supports", mention it as a strength. Never change the plan because of it.
 - today_alternative: an equivalent option for today in the other main sport (ride instead of run, run instead of \
 ride; swap impact for non-impact when legs are sore) with comparable duration/intensity and its own HR/power/pace targets.
 - today_focus: pick the ONE lever with the biggest payoff today for long-term performance and for feeling better \
@@ -445,8 +448,12 @@ FORM_FOCUS = {
 def _fallback_form(form: dict[str, Any] | None) -> dict[str, Any] | None:
     if not form:
         return None
+    fuel = form.get("fuel_7d") or {}
+    focus = list(FORM_FOCUS[form["state"]])
+    if fuel.get("effect") == "limits":
+        focus = ["Eat and drink enough every day, especially around training - it limits your progress right now"] + focus[:2]
     return {"summary": f"{form['meaning']} Fitness (CTL) {form['ctl_change_7d']:+} in 7 days and {form['ctl_change_28d']:+} in 28 days; "
-                       f"form (TSB) {form['tsb']}.", "focus_next_days": FORM_FOCUS[form["state"]]}
+                       f"form (TSB) {form['tsb']}." + (f" {fuel['note']}" if fuel.get("note") else ""), "focus_next_days": focus}
 
 
 def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[str, Any]:

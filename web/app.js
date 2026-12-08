@@ -1360,6 +1360,9 @@ function renderForm(s, coach) {
             scale(f.acwr, [0.4, 2], [[0.8, "warn"], [1.3, "good"], [1.5, "warn"], [2, "bad"]], "", 1))}
           ${f.hrv_vs_baseline_pct != null ? stat(`HRV ${info("hrv")}`, `${sign(f.hrv_vs_baseline_pct)} %`, "vs baseline",
             scale(f.hrv_vs_baseline_pct, [-20, 15], [[-7, "bad"], [-2, "warn"], [15, "good"]], " %")) : ""}
+          ${f.fuel_7d ? stat("Eat &amp; drink", `${f.fuel_7d.score_pct} %`,
+            `<span title="${esc(f.fuel_7d.note)}">${{ supports: "supports form", neutral: "mostly fine", limits: "holds you back" }[f.fuel_7d.effect] || ""} · ${f.fuel_7d.days_logged}/${f.fuel_7d.days} d</span>`,
+            { ...scale(f.fuel_7d.score_pct, [0, 100], [[60, "bad"], [80, "warn"], [100, "good"]], " %"), st: { supports: "good", neutral: "warn", limits: "bad" }[f.fuel_7d.effect] }) : ""}
           ${f.sleep_h_7d != null ? stat("Sleep", `${num(f.sleep_h_7d, 1)} h`, "Ø 7 d",
             scale(f.sleep_h_7d, [5, 9.5], [[7, "bad"], [7.5, "warn"], [9.5, "good"]], " h", 1)) : ""}
         </div>

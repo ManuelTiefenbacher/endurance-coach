@@ -515,7 +515,40 @@ FORM_STATES = {
 }
 
 
-def form_status(series: list[dict[str, Any]], trends: dict[str, Any]) -> dict[str, Any] | None:
+# How well a day's eating / drinking supports recovery and adaptation (rough self-rating, 1 = fully).
+FUEL_SCORE = {"right": 1.0, "too_much": 0.6, "unhealthy": 0.4, "too_little": 0.3, "nothing": 0.0}
+FUEL_LABEL = {"right": "felt right", "too_much": "too much", "unhealthy": "nothing healthy", "too_little": "too little", "nothing": "nothing"}
+
+
+def fuel_status(fuel: dict[str, dict[str, str]], today: date, days: int = 7) -> dict[str, Any] | None:
+    """Eating / drinking over the last days as a factor for form: supports, neutral or limits progress."""
+    rows = [(fuel or {}).get((today - timedelta(days=i)).isoformat()) or {} for i in range(days)]
+    logged = [r for r in rows if any(v in FUEL_SCORE for v in r.values())]
+    if len(logged) < 3:
+        return None
+    out: dict[str, Any] = {"days_logged": len(logged), "days": days}
+    vals = []
+    for k in ("food", "drink"):
+        items = [r[k] for r in logged if r.get(k) in FUEL_SCORE]
+        out[k] = {c: items.count(c) for c in FUEL_SCORE if items.count(c)}
+        vals += [FUEL_SCORE[c] for c in items]
+    pct = round(100 * sum(vals) / len(vals))
+    under = sum(1 for r in logged if r.get("food") in ("too_little", "nothing") or r.get("drink") in ("too_little", "nothing"))
+    junk = sum(1 for r in logged if "unhealthy" in (r.get("food"), r.get("drink")))
+    effect = "supports" if pct >= 80 and under <= 1 else "limits" if pct < 60 or under >= 3 else "neutral"
+    issues = []
+    if under:
+        issues.append(f"too little or nothing on {under} of {len(logged)} days")
+    if junk:
+        issues.append(f"nothing healthy on {junk} days")
+    out.update({"score_pct": pct, "effect": effect, "under_fuelled_days": under, "unhealthy_days": junk,
+                "note": {"supports": "Eating and drinking support recovery and adaptation.",
+                         "neutral": "Eating and drinking are mostly fine" + (f" ({'; '.join(issues)})." if issues else "."),
+                         "limits": "Eating / drinking likely holds back recovery and fitness gains: " + "; ".join(issues or ["often off"]) + "."}[effect]})
+    return out
+
+
+def form_status(series: list[dict[str, Any]], trends: dict[str, Any], fuel: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Rule-based fitness form over the last days: CTL trend, fatigue, balance and recovery signals."""
     if not series:
         return None
@@ -547,6 +580,7 @@ def form_status(series: list[dict[str, Any]], trends: dict[str, Any]) -> dict[st
         "hrv_vs_baseline_pct": round((hrv["d7"] / hrv["d28"] - 1) * 100, 1) if hrv.get("d7") and hrv.get("d28") else None,
         "rhr_vs_baseline": round(rhr["d7"] - rhr["d28"], 1) if rhr.get("d7") and rhr.get("d28") else None,
         "sleep_h_7d": sleep.get("d7"),
+        "fuel_7d": fuel,
     }
 
 
@@ -844,7 +878,7 @@ def build_summary(store: dict[str, Any], config: dict[str, Any], today: date, hi
         "events": events,
         "focus_event": focus_event(events),
         "readiness_heuristic": heuristic_readiness(today_rec, trends, current.get("tsb")),
-        "form": form_status(series, trends),
+        "form": form_status(series, trends, fuel_status(store.get("fuel") or {}, today)),
         "patterns": detect_patterns(daily, loads, today),
         "latest_vo2max": {
             "run": next((daily[d]["vo2max_run"] for d in sorted(daily, reverse=True) if daily[d].get("vo2max_run")), None),

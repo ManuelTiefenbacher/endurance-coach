@@ -479,3 +479,13 @@ def test_season_plan_down_weeks_and_taper():
     race = next(w for w in weeks if w["phase"] == "race")
     assert race["target_h"] < min(w["target_h"] for w in weeks if w["phase"] == "taper")
 
+
+def test_fuel_status_scores_last_week_as_form_factor():
+    today = date(2026, 12, 8)
+    d = lambda i: (today - __import__("datetime").timedelta(days=i)).isoformat()
+    assert metrics.fuel_status({d(0): {"food": "right"}}, today) is None  # too few days logged
+    good = metrics.fuel_status({d(i): {"food": "right", "drink": "right"} for i in range(5)}, today)
+    assert good["effect"] == "supports" and good["score_pct"] == 100
+    bad = metrics.fuel_status({d(i): {"food": "too_little", "drink": "right"} for i in range(4)}, today)
+    assert bad["effect"] == "limits" and bad["under_fuelled_days"] == 4 and "too little" in bad["note"]
+

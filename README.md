@@ -118,7 +118,9 @@ own password), so every user can start workflow runs, but nobody can decrypt ano
   or normalise (0–100 % of each series' range, to compare shapes). Each unit gets its own axis; tooltips
   show raw values and your note for that day.
 - **Form tracking** (top of Coach) classifies your form from the last 4 weeks (building, fresh, maintaining,
-  detraining, overreaching) using CTL change, TSB, load ratio, weekly load, HRV and sleep. The AI explains the
+  detraining, overreaching) using CTL change, TSB, load ratio, weekly load, HRV and sleep. An *Eat & drink* tile
+  scores your Ate/Drank check-ins of the last 7 days (felt right = 100 %, too much 60, nothing healthy 40,
+  too little 30, nothing 0); the coach names it as a reason for form gains or dips – it never changes the plan. The AI explains the
   trend and lists the levers for the most progress in the next days.
 - **Charts** label the latest value of every line and the total of each stacked bar; the Race outlook
   panel always shows Garmin's predicted marathon/half times over the last 120 days against your goal.
