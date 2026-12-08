@@ -489,3 +489,13 @@ def test_fuel_status_scores_last_week_as_form_factor():
     bad = metrics.fuel_status({d(i): {"food": "too_little", "drink": "right"} for i in range(4)}, today)
     assert bad["effect"] == "limits" and bad["under_fuelled_days"] == 4 and "too little" in bad["note"]
 
+
+def test_script_run_never_replaces_todays_ai_advice():
+    from coach.pipeline import keep_ai_coach
+    today = date(2026, 12, 8)
+    ai_coach = {"source": "gemini-3.8-flash"}
+    store = {"coach": ai_coach, "coach_history": {"2026-12-08": ai_coach}}
+    assert keep_ai_coach(store, {"source": "fallback"}, today)
+    assert not keep_ai_coach(store, {"source": "gemini-3.6-flash"}, today)
+    assert not keep_ai_coach(store, {"source": "fallback"}, date(2026, 12, 9))  # new day: script advice is fine
+

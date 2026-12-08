@@ -194,9 +194,18 @@ def send_to_garmin(store: dict[str, Any], today: date, sent: dict[str, Any], cli
     return entry
 
 
+def keep_ai_coach(store: dict[str, Any], result: dict[str, Any], today: date) -> bool:
+    """A rule-based result (AI off or failed) never replaces AI advice already generated for the same day."""
+    if result.get("source") != "fallback":
+        return False
+    prev = (store.get("coach_history") or {}).get(today.isoformat())
+    return isinstance(prev, dict) and prev.get("source") not in (None, "fallback") and store.get("coach") is not None
+
+
 def run_coach(store: dict[str, Any], summary: dict[str, Any], config: dict[str, Any], today: date, use_ai: bool) -> dict[str, Any]:
     if not use_ai:
-        return {**ai.fallback_coach(summary, today, "disabled"), "ai_error": "The AI was switched off for this run (no_ai)."}
+        return {**ai.fallback_coach(summary, today, "disabled"), "ai_pending": True,
+                "ai_error": "The AI coach has not run yet today."}
     provider = ai.select_provider(config)
     if not provider:
         return {**ai.fallback_coach(summary, today, "no GEMINI_API_KEY / ANTHROPIC_API_KEY"),
@@ -378,8 +387,15 @@ def run_user(user: User, args: argparse.Namespace) -> int:
     result["generated_at"] = datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds")
 
     store["summary"] = summary
-    store["coach"] = result
-    store.setdefault("coach_history", {})[today.isoformat()] = result
+    if keep_ai_coach(store, result, today):
+        log.info("Keeping today's AI advice from %s (this run: %s)", store["coach"].get("generated_at"), result.get("ai_error"))
+        if not result.get("ai_pending"):
+            store["ai_failure"] = {"at": result["generated_at"], "error": result.get("ai_error")}
+    else:
+        store["coach"] = result
+        store.setdefault("coach_history", {})[today.isoformat()] = result
+        if result.get("source") != "fallback":
+            store.pop("ai_failure", None)
     record_outlook(store)
     store["config"] = {"events": summary["events"], "athlete_name": config.get("athlete", {}).get("name"), "user": user.id}
     store["updated_at"] = result["generated_at"]

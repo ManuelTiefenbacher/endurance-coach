@@ -288,6 +288,7 @@ function setBusy(busy) {
   document.body.classList.toggle("run-busy", busy);
   $("#mood").classList.toggle("busy", busy);
   document.querySelectorAll("#feel .fuel").forEach((x) => x.classList.toggle("busy", busy));
+  document.querySelectorAll(".ai-gen").forEach((x) => { x.disabled = off; });
   if (!busy) return;
   $("#feel-progress").hidden = false;
 }
@@ -432,7 +433,7 @@ function render(data) {
   safe("adherence", () => renderAdherence(s.adherence, s.today));
   safe("zones", () => renderZones(s.zones));
   safe("focus", () => renderFocus(coach));
-  safe("ai warning", () => renderAiWarn(coach));
+  safe("ai warning", () => renderAiWarn(coach, data.ai_failure));
   safe("chat", () => renderChat(data));
   safe("section summaries", () => renderSummaries(s, coach, acts, data.mood || {}, data.fuel || {}));
   safe("spotlight", () => renderSpotlight(s.events || [], coach.race_outlook || [], s.today));
@@ -1201,13 +1202,27 @@ function drawCompare() {
 }
 
 // ------------------------------------------------------------------ AI status + chat
-function renderAiWarn(c) {
+function renderAiWarn(c, failure) {
   const el = $("#ai-warn");
-  el.hidden = c.source !== "fallback";
+  const hhmm = (iso) => (iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "");
+  const laterFail = c.source !== "fallback" && failure?.at && failure.at > (c.generated_at || "");
+  el.hidden = c.source !== "fallback" && !laterFail;
   if (el.hidden) return;
-  el.innerHTML = `<b>⚠ The AI coach was not available at the last update.</b> ${esc(c.ai_error || (c.headline || "").replace(/^Rule-based guidance\s*/, ""))}
-    The advice shown is rule-based. ${dispatchOk() || dispatch === null ? "Press <i>Update coach</i> to try again." : ""}`;
+  const btn = dispatchOk() || dispatch === null ? `<button type="button" class="btn ai-gen">✨ Generate AI</button>` : "";
+  el.classList.toggle("ai-pending", !!c.ai_pending);
+  el.innerHTML = c.ai_pending
+    ? `<span><b>AI advice for today has not been generated yet.</b> The advice below is script-based (Garmin sync ${hhmm(c.generated_at)}).</span>${btn}`
+    : laterFail
+      ? `<span><b>⚠ The last update at ${hhmm(failure.at)} could not reach the AI</b> (${esc((failure.error || "").replace(/\.$/, ""))}). Showing the AI advice from ${hhmm(c.generated_at)}.</span>${btn}`
+      : `<span><b>⚠ The AI coach was not available at the last update.</b> ${esc(c.ai_error || (c.headline || "").replace(/^Rule-based guidance\s*/, ""))} The advice shown is script-based.</span>${btn}`;
 }
+
+$("#ai-warn").addEventListener("click", async (e) => {
+  if (!e.target.closest(".ai-gen") || !dispatch || $("#feel-send").disabled) return;
+  setBusy(true);
+  progress(2, "Asking the AI coach…", "", "feel");
+  try { runJob(await startRun({}, { kind: "feel" })); } catch (ex) { feelError(ex, { kind: "feel" }); }
+});
 
 const CHAT_CHIPS = ["I cannot train today – what should I focus on?", "I want to do a long run today instead of the planned workout.",
   "I cannot train tomorrow – what should I do today?"];

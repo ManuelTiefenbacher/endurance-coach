@@ -344,6 +344,11 @@ dialog.modal::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(2px);
 .ai-warn { border: 1px solid #a8742a; background: rgba(255, 170, 60, .1); color: var(--text); border-radius: 10px; padding: 10px 14px; font-size: .86rem; }
 .ai-warn b { color: #ffb257; }
 .ai-warn[hidden] { display: none; }
+.ai-warn:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.ai-warn > span { flex: 1; min-width: 220px; }
+.ai-warn.ai-pending { border-color: #2f5f8a; background: rgba(76, 194, 255, .08); }
+.ai-warn.ai-pending b { color: #7fd0ff; }
+.ai-gen:disabled { opacity: .55; cursor: progress; }
 
 /* ---------- chat ---------- */
 .chat-open { position: fixed; right: 18px; bottom: 18px; z-index: 40; border: 0; border-radius: 999px; padding: 11px 18px; font: inherit; font-weight: 600;

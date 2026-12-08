@@ -3,7 +3,7 @@ run-name: ${{ inputs.user && format('Coach · {0}', inputs.user) || 'Daily sync 
 
 on:
   schedule:
-    - cron: "30 5 * * *"   # 06:30 CET / 07:30 CEST - after you wake up and the watch has synced
+    - cron: "0 0 * * *"   # 01:00 CET / 02:00 CEST - Garmin sync + script-based advice only; the AI runs on demand
   workflow_dispatch:
     inputs:
       user:
@@ -82,7 +82,7 @@ jobs:
           CHAT_ENC: ${{ inputs.chat_enc }}
           GARMIN_ENC: ${{ inputs.garmin_enc }}
           DAYS: ${{ inputs.days }}
-          NO_AI: ${{ inputs.no_ai }}
+          NO_AI: ${{ inputs.no_ai || github.event_name == 'schedule' }}
         run: |
           args=(--site _site --note "$NOTE")
           [ -n "$USER_ID" ] && args+=(--user "$USER_ID")

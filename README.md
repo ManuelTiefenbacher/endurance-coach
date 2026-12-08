@@ -10,7 +10,8 @@ an **encrypted** web dashboard on GitHub Pages.
 ## How it works
 
 ```
-GitHub Actions (daily 06:30 CET, or manual "Run workflow" with a note)
+GitHub Actions (daily 01:00 CET Garmin sync with script-based advice; the AI coach runs when you press
+*Generate AI* / *Update coach* on the dashboard, or manual "Run workflow" with a note)
   ├─ coach/garmin.py    sleep, HRV, resting HR, stress, body battery, readiness, training status,
   │                     VO2max, activities, weight, race predictions  (garminconnect library)
   ├─ coach/metrics.py   CTL/ATL/TSB (fitness/fatigue/form), weekly volume per sport,
