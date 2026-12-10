@@ -157,8 +157,12 @@ def test_fallback_coach_has_focus_and_patterns():
     assert fb["patterns"] == summary["patterns"]["findings"] and fb["patterns"]
     alt = fb["today_alternative"]
     assert alt["date"] == fb["today"]["date"] and alt["duration_min"] > 0
-    assert alt["sport"] == ("bike" if fb["today"]["sport"] in ("run", "rest") else "run")
     assert set(ai.WORKOUT_SCHEMA["required"]) <= set(alt)
+    # demo data has a session done today -> recover instead of prescribing it again
+    assert summary["last_session"]["is_today"] and fb["today"]["title"].startswith("Done:") and alt["sport"] == "mobility"
+    summary["last_session"] = None
+    fb = ai.fallback_coach(summary, today, "test")
+    assert fb["today_alternative"]["sport"] == ("bike" if fb["today"]["sport"] in ("run", "rest") else "run")
 
 def test_ai_coach_parses_structured_response(monkeypatch):
     import json
@@ -499,3 +503,24 @@ def test_script_run_never_replaces_todays_ai_advice():
     assert not keep_ai_coach(store, {"source": "gemini-3.6-flash"}, today)
     assert not keep_ai_coach(store, {"source": "fallback"}, date(2026, 12, 9))  # new day: script advice is fine
 
+
+def test_last_session_flags_easy_run_done_too_hard_and_fallback_gives_feedback():
+    from coach import ai
+    today = date(2026, 12, 10)
+    hist = {"2026-12-09": {"today": {"date": "2026-12-09", "sport": "run", "title": "Easy run", "duration_min": 50, "intensity": "easy"}}}
+    acts = [{"date": "2026-12-09", "start": "2026-12-09 18:00:00", "sport": "run", "name": "Evening run",
+             "duration_min": 52, "distance_km": 10.1, "avg_hr": 158, "aerobic_te": 4.2}]
+    zones = metrics.training_zones({}, {"lthr_run": 170}, acts, {}, {"max": 190, "rest": 48}, today)
+    ls = metrics.last_session(acts, metrics.plan_adherence(hist, acts, today), zones, today)
+    assert ls["plan_status"] == "hit" and ls["hr_zone"] == "Z3" and ls["rating"] == "too_hard" and not ls["is_today"]
+    fb = ai._fallback_feedback(ls, today)
+    assert fb["about"].startswith("Yesterday's 10.1 km run") and "zone 2" in fb["comment"] and fb["rating"] == "too_hard"
+    assert metrics.last_session(acts, None, zones, date(2026, 12, 20)) is None
+
+
+def test_adherence_keeps_plan_made_before_todays_session():
+    today = date(2026, 12, 10)
+    hist = {"2026-12-10": {"planned_today": {"sport": "run", "title": "Long run", "duration_min": 120},
+                           "today": {"sport": "run", "title": "Done: run", "duration_min": 40}}}
+    acts = [{"date": "2026-12-10", "sport": "run", "duration_min": 40}]
+    assert metrics.plan_adherence(hist, acts, today)["days"][-1]["status"] == "partial"

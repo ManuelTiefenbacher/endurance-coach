@@ -677,8 +677,9 @@ def plan_adherence(coach_history: dict[str, Any], activities: Iterable[dict], to
         d = today - timedelta(days=i)
         iso = d.isoformat()
         entry = coach_history.get(iso) if isinstance(coach_history.get(iso), dict) else None
-        planned = (entry or {}).get("today")
-        alt = (entry or {}).get("today_alternative")
+        # planned_today: the session planned before today's activity (kept when the advice is regenerated afterwards)
+        planned = (entry or {}).get("planned_today") or (entry or {}).get("today")
+        alt = (entry or {}).get("planned_alternative") or (entry or {}).get("today_alternative")
         if not planned:  # day without an update: take the plan made the day before
             prev = coach_history.get((d - timedelta(days=1)).isoformat())
             planned = next((w for w in (prev or {}).get("plan") or [] if w.get("date") == iso), None) if isinstance(prev, dict) else None
@@ -779,6 +780,77 @@ def training_zones(athlete: dict[str, Any], thresholds: dict[str, Any], activiti
     }
 
 
+# ---------------------------------------------------------------- last session review
+
+EASY_INTENSITIES = {"rest", "recovery", "easy", "long"}
+HARD_INTENSITIES = {"tempo", "threshold", "vo2max", "race-pace"}
+
+
+def _hr_zone(avg_hr: float | None, zones: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not avg_hr or not zones:
+        return None
+    for z in zones:
+        if (z["lo"] is None or avg_hr >= z["lo"]) and (z["hi"] is None or avg_hr <= z["hi"]):
+            return z
+    return zones[-1] if avg_hr > (zones[-1]["lo"] or 0) else zones[0]
+
+
+def last_session(activities: list[dict[str, Any]], adherence: dict[str, Any] | None, zones: dict[str, Any],
+                 today: date, days: int = 2) -> dict[str, Any] | None:
+    """Script review of the most recent session (today or the last `days` days): planned vs done, intensity, effect."""
+    since = (today - timedelta(days=days)).isoformat()
+    recent = [a for a in activities if since <= (a.get("date") or "") <= today.isoformat()]
+    if not recent:
+        return None
+    act = max(recent, key=lambda a: a.get("start") or a.get("date") or "")
+    row = next((r for r in (adherence or {}).get("days") or [] if r["date"] == act["date"]), None)
+    planned = (row or {}).get("planned")
+    sport = act.get("sport")
+    zone = _hr_zone(act.get("avg_hr"), ((zones or {}).get(sport) or {}).get("hr") or []) if sport in ("run", "bike") else None
+    z2 = next((z for z in ((zones or {}).get(sport) or {}).get("hr") or [] if z["zone"] == "Z2"), None) if sport in ("run", "bike") else None
+    intensity = (planned or {}).get("intensity")
+    te = act.get("aerobic_te")
+    points: list[str] = []
+    rating = "good"
+    if planned and planned.get("sport") not in (None, "rest"):
+        status = row["status"]
+        want = planned.get("duration_min")
+        if status == "hit":
+            points.append(f"Planned session done: {planned.get('title')} ({want} min planned, {round(act.get('duration_min') or 0)} min done).")
+        elif status == "partial":
+            rating = "mixed"
+            points.append(f"Shorter or different than planned: {planned.get('title')} ({want} min planned, "
+                          f"{round(act.get('duration_min') or 0)} min done).")
+    elif planned and planned.get("sport") == "rest":
+        rating = "mixed"
+        points.append("A rest day was planned - this session was extra load.")
+    if zone and z2 and intensity in EASY_INTENSITIES and z2.get("hi") and act["avg_hr"] > z2["hi"]:
+        rating = "too_hard"
+        points.append(f"Average heart rate {round(act['avg_hr'])} bpm was in {zone['name'].lower()} zone ({zone['zone']}), above "
+                      f"endurance zone 2 ({z2['lo']}-{z2['hi']} bpm) - an easy session should stay easy.")
+    elif zone and intensity in EASY_INTENSITIES:
+        points.append(f"Average heart rate {round(act['avg_hr'])} bpm in {zone['name'].lower()} zone ({zone['zone']}) - well controlled.")
+    elif zone and intensity in HARD_INTENSITIES and zone["zone"] in ("Z1", "Z2"):
+        rating = "mixed"
+        points.append(f"Average heart rate {round(act['avg_hr'])} bpm only in {zone['name'].lower()} zone ({zone['zone']}) "
+                      f"for a {intensity} session - check whether the intervals hit their targets.")
+    elif zone:
+        points.append(f"Average heart rate {round(act['avg_hr'])} bpm in {zone['name'].lower()} zone ({zone['zone']}).")
+    if te and te >= 4.0 and intensity in EASY_INTENSITIES:
+        rating = "too_hard"
+        points.append(f"Aerobic training effect {te} is high for an easy session - plan extra recovery.")
+    elif te:
+        points.append(f"Aerobic training effect {te}" + (f" ({str(act.get('te_label')).replace('_', ' ').lower()})." if act.get("te_label") else "."))
+    if not planned:
+        rating = "unplanned" if rating == "good" else rating
+    keep = ("date", "start", "sport", "name", "distance_km", "duration_min", "pace", "avg_hr", "max_hr", "avg_power",
+            "norm_power", "cadence", "elev_gain_m", "training_load", "aerobic_te", "anaerobic_te", "te_label")
+    return {"activity": {k: act[k] for k in keep if act.get(k) is not None},
+            "planned": planned, "plan_status": (row or {}).get("status"),
+            "hr_zone": zone["zone"] if zone else None, "rating": rating, "points": points,
+            "is_today": act["date"] == today.isoformat()}
+
+
 # ---------------------------------------------------------------- illness check
 
 ILLNESS_WORDS = ("sick", "illness", "feel ill", "feeling ill", "a cold", "flu", "fever", "sore throat", "cough", "covid", "krank", "erkält", "fieber",
@@ -864,6 +936,8 @@ def build_summary(store: dict[str, Any], config: dict[str, Any], today: date, hi
         trends["flags"].append(f"Possible illness ({illness['level']}): " + "; ".join(illness["signals"]))
     volume = weekly_volume(activities, today, weeks=12)
     hr = {"max": max_hr, "rest": rest_hr}
+    adherence = plan_adherence(store.get("coach_history") or {}, activities, today)
+    zones = training_zones(athlete, store.get("thresholds") or {}, activities, store.get("race_predictions") or {}, hr, today)
 
     return {
         "today": today.isoformat(),
@@ -871,8 +945,9 @@ def build_summary(store: dict[str, Any], config: dict[str, Any], today: date, hi
         "fitness": {"current": current, "series": series_tail},
         "weekly_volume": volume,
         "season": season_plan(events, (config.get("availability") or {}).get("weekly_hours"), volume, today),
-        "adherence": plan_adherence(store.get("coach_history") or {}, activities, today),
-        "zones": training_zones(athlete, store.get("thresholds") or {}, activities, store.get("race_predictions") or {}, hr, today),
+        "adherence": adherence,
+        "zones": zones,
+        "last_session": last_session(activities, adherence, zones, today),
         "illness": illness,
         "recovery": trends,
         "events": events,

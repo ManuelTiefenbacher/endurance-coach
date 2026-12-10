@@ -102,7 +102,12 @@ own password), so every user can start workflow runs, but nobody can decrypt ano
 - The page is grouped in collapsible sections (closed by default, each with a one-line summary):
   **Coach**, **Patterns · Health & recovery**, **Events · Race outlook**, **Data**, **Activities**.
 - **Today's #1 priority** at the top: the single lever with the biggest payoff today for long-term
-  performance and feeling better over the next days.
+  performance and feeling better over the next days. The AI gets your local time, so advice generated in the
+  evening only covers what is still possible today (wind-down, sleep) and tomorrow; a session already done today
+  is not prescribed again.
+- **Feedback on your last session** (top of Coach): direct coach feedback on the latest session from the last
+  2 days and the last day - planned vs done, heart-rate zone vs the planned intensity, training effect, how you
+  recovered - plus one takeaway. The script gives a short version, the AI a detailed one.
 - **Patterns**: weekday averages (sleep values belong to the night *before* that weekday), stress by
   hour of day, bedtime regularity and HRV after hard days are computed by the script; the AI explains
   them and suggests fixes. Hourly stress and bedtime are collected from Garmin from this version on

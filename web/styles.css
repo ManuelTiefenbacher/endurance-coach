@@ -64,9 +64,9 @@ main { max-width: 1600px; margin: 0 auto; padding: var(--gap); display: grid; ga
 .r-charts { grid-template-columns: repeat(4, 1fr); }
 .r-bottom { grid-template-columns: 2fr 1fr; align-items: start; }
 .stack { display: grid; gap: var(--gap); }
-@media (max-width: 1250px) { .r-top { grid-template-columns: 1fr 1fr; } .r-top > :last-child { grid-column: 1 / -1; } .r-charts { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 900px)  { .r-bottom { grid-template-columns: 1fr; } }
-@media (max-width: 680px)  { .r-top, .r-charts { grid-template-columns: 1fr; } .meta { margin-left: 0; width: 100%; order: 5; } }
+@media (max-width: 1250px) { .r-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .r-top > :last-child { grid-column: 1 / -1; } .r-charts { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 900px)  { .r-bottom { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 680px)  { .r-top, .r-charts { grid-template-columns: minmax(0, 1fr); } .meta { margin-left: 0; width: 100%; order: 5; } }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; min-width: 0; }
 
 /* ---------- race chips */
@@ -163,7 +163,7 @@ tr:hover td { background: var(--panel-2); }
 .f-w { color: var(--muted); font-size: .92rem; }
 .f-a { margin: 0; padding-left: 20px; display: grid; gap: 3px; }
 .f-a li::marker { color: var(--accent); font-weight: 700; }
-@media (max-width: 680px) { .focus-bar { grid-template-columns: 1fr; } }
+@media (max-width: 680px) { .focus-bar { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- sparkline scale */
 .spark { position: relative; margin-top: 3px; height: 30px; }
@@ -175,7 +175,7 @@ tr:hover td { background: var(--panel-2); }
 
 /* ---------- calendar & patterns */
 .r-insights { grid-template-columns: 1.45fr 1fr; align-items: start; }
-@media (max-width: 1100px) { .r-insights { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .r-insights { grid-template-columns: minmax(0, 1fr); } }
 .cal { display: grid; gap: 2px; font-size: .78rem; }
 .cal-h, .cal-r { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) 74px; gap: 2px; }
 .cal-h div { color: var(--muted); font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; padding: 0 4px; }
@@ -248,8 +248,8 @@ td.pgood { background: rgba(62, 207, 122, .14); color: #a5ecc3; }
 .sp-more { margin-top: 5px; font-size: .75rem; }
 .sp-more summary { cursor: pointer; color: #7d8a98; }
 @media (max-width: 700px) {
-  .spotlight { grid-template-columns: 1fr; }
-  .sp-body { grid-template-columns: 1fr; }
+  .spotlight { grid-template-columns: minmax(0, 1fr); }
+  .sp-body { grid-template-columns: minmax(0, 1fr); }
 }
 .sp-x { position: relative; } .sp-tl { position: absolute; transform: translateX(-50%); color: #c9d3dd; }
 
@@ -301,7 +301,7 @@ main > * { min-width: 0; }
 /* ---------- data grid: 6 tiles ---------- */
 .r-charts { grid-template-columns: repeat(3, 1fr); }
 @media (max-width: 1250px) { .r-charts { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 680px) { .r-charts { grid-template-columns: 1fr; } }
+@media (max-width: 680px) { .r-charts { grid-template-columns: minmax(0, 1fr); } }
 .cmp-tile { display: flex; flex-direction: column; gap: 10px; justify-content: center; }
 .cmp-tile .btn { align-self: flex-start; }
 
@@ -334,7 +334,7 @@ dialog.modal::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(2px);
 .cmp-list input { margin: 0; accent-color: var(--accent); }
 @media (max-width: 760px) {
   dialog.modal { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; padding: 10px; }
-  .cmp-body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .cmp-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .cmp-list { max-height: 28vh; border-right: 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 0 10px; }
   .cmp-g { flex-basis: 100%; margin-bottom: 4px; }
   .cmp-g label { display: inline-flex; }
@@ -432,7 +432,7 @@ dialog.modal::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(2px);
 .fm-focus li { line-height: 1.4; }
 .fm-focus li::marker { color: var(--fc); font-weight: 700; }
 .sx.fm-building { border-color: #2fa866; } .sx.fm-overreaching { border-color: #ff4d4d; } .sx.fm-detraining { border-color: #ffb257; } .sx.fm-fresh { border-color: #4cc2ff; }
-@media (max-width: 900px) { .fm-grid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .fm-grid { grid-template-columns: minmax(0, 1fr); } }
 
 .who { font-size: .8rem; color: var(--muted); white-space: nowrap; }
 
@@ -471,10 +471,10 @@ dialog.modal::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(2px);
 
 /* ---- season plan + zones */
 .r-season { grid-template-columns: 1.4fr 1fr; align-items: start; }
-@media (max-width: 1100px) { .r-season { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .r-season { grid-template-columns: minmax(0, 1fr); } }
 #season-legend i { display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
 .zn-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 14px; }
-@media (max-width: 680px) { .zn-grid { grid-template-columns: 1fr; } }
+@media (max-width: 680px) { .zn-grid { grid-template-columns: minmax(0, 1fr); } }
 .zn .ph { margin-top: 4px; }
 .zn .small { font-size: .68rem; margin-bottom: 2px; }
 .zn table { width: 100%; font-size: .78rem; }
@@ -482,3 +482,16 @@ dialog.modal::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(2px);
 .zn-v { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .zn-z { font-weight: 700; width: 26px; }
 .zn-Z1 { color: #7d8a98; } .zn-Z2 { color: #4cc2ff; } .zn-Z3 { color: #3ecf7a; } .zn-Z4 { color: #f0b445; } .zn-Z5, .zn-Z6, .zn-Z7 { color: #ff6262; }
+
+/* charts must be able to shrink again after rotating the phone back to portrait */
+.panel, .fm-grid > * { min-width: 0; }
+canvas { max-width: 100%; }
+
+/* ---------- last session feedback ---------- */
+.fb-card { border-left: 4px solid var(--fbc, var(--accent)); margin-bottom: 12px; }
+.fb-card[hidden] { display: none; }
+.fb-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.fb-ic { font-size: 1.2rem; }
+.fb-r { font-size: .72rem; font-weight: 600; padding: 2px 9px; border-radius: 999px; color: var(--fbc); border: 1px solid var(--fbc); }
+.fb-c { margin: 0 0 8px; line-height: 1.5; }
+.fb-t { font-size: .86rem; line-height: 1.45; }

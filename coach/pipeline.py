@@ -393,7 +393,13 @@ def run_user(user: User, args: argparse.Namespace) -> int:
             store["ai_failure"] = {"at": result["generated_at"], "error": result.get("ai_error")}
     else:
         store["coach"] = result
-        store.setdefault("coach_history", {})[today.isoformat()] = result
+        history = store.setdefault("coach_history", {})
+        prev = history.get(today.isoformat())
+        if isinstance(prev, dict) and any(a.get("date") == today.isoformat() for a in (store.get("activities") or {}).values()):
+            # Regenerated after today's session: "planned vs done" keeps comparing with the plan made before it.
+            result = {**result, "planned_today": prev.get("planned_today") or prev.get("today"),
+                      "planned_alternative": prev.get("planned_alternative") or prev.get("today_alternative")}
+        history[today.isoformat()] = result
         if result.get("source") != "fallback":
             store.pop("ai_failure", None)
     record_outlook(store)

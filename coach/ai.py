@@ -6,8 +6,9 @@ import json
 import logging
 import os
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from .metrics import fmt_hms
 
@@ -54,6 +55,19 @@ COACH_SCHEMA = {
                 "summary": {"type": "string"},
             },
             "required": ["score", "status", "summary"],
+            "additionalProperties": False,
+        },
+        "feedback": {
+            "type": "object",
+            "description": "Direct coach feedback on the last session and the last day. Omit when there is nothing useful to say.",
+            "properties": {
+                "about": {"type": "string", "description": "What it is about, e.g. 'Tuesday's 12 km tempo run'"},
+                "rating": {"type": "string", "enum": ["strong", "good", "mixed", "too_hard", "too_easy", "unplanned"]},
+                "comment": {"type": "string", "description": "2-4 sentences with numbers: what went well, what was off "
+                                                             "vs plan and zones, how the body responded"},
+                "takeaway": {"type": "string", "description": "One concrete lesson for the next similar session or for tomorrow"},
+            },
+            "required": ["about", "rating", "comment", "takeaway"],
             "additionalProperties": False,
         },
         "form": {
@@ -184,6 +198,18 @@ over the next days (e.g. nailing the key session, an early night, fuelling, a tr
 - patterns: use the computed pattern statistics (weekday averages where sleep values belong to the night before \
 that weekday, stress by hour of day, bedtime, HRV after hard days) plus the daily data to describe recurring patterns \
 with numbers and sample size, the likely cause and a concrete fix. Only report what the data supports.
+- now_local is my local time when you write this advice. Everything you say about today must still be possible from \
+now on: never give a tip for a time that has already passed (e.g. no "eat dinner before 20:00" at 22:30, no morning \
+routine in the evening). In the evening, today_focus, actions and tips are about the rest of the day (wind-down, \
+sleep, a recovery snack) and tomorrow morning. If it is too late for today's planned session, say so, make `today` an \
+optional short or rest option and move the key session sensibly in the plan.
+- todays_activities lists what I already did today. If today's session is done, do not prescribe it again: `today` \
+describes what was done (or optional recovery/mobility), and today_focus is about recovering from it.
+- feedback: when last_session (my latest session from today or the last 2 days with plan_status, heart-rate zone and \
+script observations) or the last full day gives you something useful, talk to me like a coach right after the \
+session: what went well, what was off versus the plan and zones, how my body responded (sleep, Heart Rate \
+Variability (HRV), resting heart rate, body battery afterwards if available), and one takeaway. Mention the last \
+day (sleep, stress, steps, eating/drinking) when it matters. Be direct and specific; omit feedback if nothing is useful.
 - You are not a doctor: for chest pain, dizziness, persistent pain or illness symptoms, advise seeing a physician.
 - athlete_chat_last_7d: questions the athlete asked you in the chat and your answers. Respect constraints \
 mentioned there (e.g. could not train on a day, swapped or moved a session) when planning.
@@ -246,13 +272,30 @@ def _compact_adherence(adh: dict[str, Any] | None) -> dict[str, Any] | None:
                           "done_min": round(sum(a.get("duration_min") or 0 for a in r["done"]))} for r in adh["days"][-14:]]}
 
 
+def local_now(config: dict[str, Any]) -> datetime:
+    tz = os.getenv("COACH_TIMEZONE") or config.get("coach", {}).get("timezone") or "Europe/Vienna"
+    return datetime.now(ZoneInfo(tz))
+
+
+def time_of_day(hour: int) -> str:
+    return ("night" if hour < 5 else "morning" if hour < 11 else "midday" if hour < 14 else "afternoon" if hour < 18
+            else "evening" if hour < 21 else "late evening")
+
+
 def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[str, Any], today: date) -> dict[str, Any]:
     preds = store.get("race_predictions") or {}
     prev = (store.get("coach_history") or {}).get((today - timedelta(days=1)).isoformat())
     notes = store.get("notes", {})
+    now = local_now(config)
+    activities = store.get("activities", {})
     return {
         "today": today.isoformat(),
         "weekday": today.strftime("%A"),
+        "now_local": now.strftime("%H:%M") if now.date() == today else None,
+        "time_of_day": time_of_day(now.hour) if now.date() == today else None,
+        "todays_activities": [{k: a.get(k) for k in ("start", "sport", "name", "duration_min", "distance_km", "avg_hr")}
+                              for a in activities.values() if a.get("date") == today.isoformat()],
+        "last_session": summary.get("last_session"),
         "athlete": config.get("athlete", {}),
         "availability": config.get("availability", {}),
         "athlete_constraints": config.get("notes"),
@@ -269,7 +312,7 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
         "vo2max": summary["latest_vo2max"],
         "garmin_race_predictions": {k.replace("_s", ""): fmt_hms(v) for k, v in preds.items() if k.endswith("_s")},
         "daily_last_14d": _compact_daily(store.get("daily", {}), today, 14),
-        "activities_last_28d": _compact_activities(store.get("activities", {}), today, 28),
+        "activities_last_28d": _compact_activities(activities, today, 28),
         "athlete_notes_last_7d": {d: n for d, n in notes.items() if d >= (today - timedelta(days=7)).isoformat()},
         "athlete_mood_last_28d": {d: m for d, m in (store.get("mood") or {}).items() if d >= (today - timedelta(days=28)).isoformat()},
         "athlete_fuel_last_28d": {d: f for d, f in (store.get("fuel") or {}).items() if d >= (today - timedelta(days=28)).isoformat()},
@@ -382,7 +425,9 @@ def ai_coach(context: dict[str, Any], config: dict[str, Any], provider: str) -> 
     language = coach_cfg.get("language", "English")
     user_msg = (
         f"Here is my current data as JSON:\n\n{json.dumps(context, ensure_ascii=False, default=str)}\n\n"
-        f"Assess my readiness, name the single most important focus for today, prescribe today's session "
+        f"It is now {context.get('now_local') or 'early morning'} ({context.get('time_of_day') or 'morning'}) my local time. "
+        f"Give feedback on my last session/day if useful. "
+        f"Assess my readiness, name the single most important focus for the rest of today, prescribe today's session "
         f"({context['today']}, {context['weekday']}) plus an alternative in the other sport (ride if run, run if ride), "
         f"and a plan "
         f"for the next {plan_days} days starting tomorrow. Keep it consistent with yesterday's plan unless the data "
@@ -456,6 +501,25 @@ def _fallback_form(form: dict[str, Any] | None) -> dict[str, Any] | None:
                        f"form (TSB) {form['tsb']}." + (f" {fuel['note']}" if fuel.get("note") else ""), "focus_next_days": focus}
 
 
+FEEDBACK_TAKEAWAY = {
+    "too_hard": "Keep easy sessions truly easy: slow down or walk on hills to stay in endurance zone 2.",
+    "mixed": "Next time stick closer to the planned duration and targets - or adjust the plan if it does not fit your day.",
+    "unplanned": "Fine to move - just count it in the week's load and keep the key sessions.",
+    "good": "Well executed - keep this consistency.",
+}
+
+
+def _fallback_feedback(ls: dict[str, Any] | None, today: date) -> dict[str, Any] | None:
+    if not ls or not ls.get("points"):
+        return None
+    act = ls["activity"]
+    d = date.fromisoformat(act["date"])
+    when = "Today's" if d == today else "Yesterday's" if d == today - timedelta(days=1) else f"{d.strftime('%A')}'s"
+    dist = f" {act['distance_km']} km" if act.get("distance_km") else f" {round(act.get('duration_min') or 0)} min"
+    return {"about": f"{when}{dist} {act.get('sport') or 'session'} ({act.get('name') or ''})".replace(" ()", ""),
+            "rating": ls["rating"], "comment": " ".join(ls["points"]), "takeaway": FEEDBACK_TAKEAWAY.get(ls["rating"], "")}
+
+
 def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[str, Any]:
     """Deterministic advice when the AI is unavailable."""
     score = summary["readiness_heuristic"]
@@ -482,6 +546,15 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
     else:
         focus = {"title": "Execute today's session as planned", "why": f"Readiness {score} with no negative recovery signals.",
                  "actions": [f"{today_w['title']} at {z2}", "Refuel within 30 min after training", "Consistent bedtime"]}
+    ls = summary.get("last_session")
+    done = bool(ls and ls.get("is_today") and ls.get("plan_status") in ("hit", "partial", "extra", "none", None))
+    if done:
+        act = ls["activity"]
+        sport = act.get("sport") if act.get("sport") in SPORT_ENUM else "mobility"
+        today_w = _rest_or(sport, f"Done: {act.get('name') or sport}", round(act.get("duration_min") or 0), "recovery",
+                           "Session done - easy walk or mobility only.", "Today's training is done; recover from it.", today)
+        focus = {"title": "Recover from today's session", "why": "Today's training is done; adaptation happens during recovery.",
+                 "actions": ["Eat a meal with carbs and protein", "Drink enough", "Go to bed on time"]}
     patterns = (summary.get("patterns") or {}).get("findings") or []
     if today_w["sport"] == "run":
         alt = _rest_or("bike", "Endurance ride (instead of the run)", round(today_w["duration_min"] * 1.4), today_w["intensity"],
@@ -492,6 +565,9 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
     else:
         alt = _rest_or("run", "Easy run (instead of the ride)", max(30, round(today_w["duration_min"] * 0.7)), "easy",
                        f"{max(30, round(today_w['duration_min'] * 0.7))} min easy at heart rate {z2}.", "Aerobic stimulus in less time.", today)
+    if done:
+        alt = _rest_or("mobility", "Mobility and stretching", 15, "recovery", "15 min gentle mobility and stretching.",
+                       "Loosen up after today's session.", today)
     return {
         "headline": f"Rule-based guidance (AI unavailable: {reason})",
         "today_focus": focus,
@@ -505,5 +581,6 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
         "patterns": patterns,
         "race_outlook": [],
         "form": _fallback_form(summary.get("form")),
+        "feedback": _fallback_feedback(ls, today),
         "source": "fallback",
     }

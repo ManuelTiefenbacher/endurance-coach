@@ -433,6 +433,7 @@ function render(data) {
   safe("adherence", () => renderAdherence(s.adherence, s.today));
   safe("zones", () => renderZones(s.zones));
   safe("focus", () => renderFocus(coach));
+  safe("feedback", () => renderFeedback(coach.feedback));
   safe("ai warning", () => renderAiWarn(coach, data.ai_failure));
   safe("chat", () => renderChat(data));
   safe("section summaries", () => renderSummaries(s, coach, acts, data.mood || {}, data.fuel || {}));
@@ -560,6 +561,24 @@ function renderFocus(c) {
       <div class="f-w">${esc(f.why)}</div>
     </div>
     <ol class="f-a">${(f.actions || []).map((a) => `<li>${esc(a)}</li>`).join("")}</ol>`;
+}
+
+const FEEDBACK_META = {
+  strong: ["💪", "Strong", "var(--green)"], good: ["✅", "Good", "var(--green)"], mixed: ["➖", "Mixed", "var(--amber)"],
+  too_hard: ["🔥", "Too hard", "var(--red)"], too_easy: ["🐢", "Too easy", "var(--amber)"], unplanned: ["➕", "Unplanned", "var(--accent)"],
+};
+
+function renderFeedback(f) {
+  const el = $("#feedback-card");
+  el.hidden = !f?.comment;
+  if (el.hidden) return;
+  const [icon, label, col] = FEEDBACK_META[f.rating] || ["💬", f.rating || "", "var(--accent)"];
+  el.style.setProperty("--fbc", col);
+  el.innerHTML = `
+    <h2>Feedback on your last session ${src("ai")}</h2>
+    <div class="fb-head"><span class="fb-ic">${icon}</span><b>${esc(f.about)}</b><span class="fb-r">${esc(label)}</span></div>
+    <p class="fb-c">${esc(f.comment)}</p>
+    ${f.takeaway ? `<div class="fb-t"><span class="muted">Takeaway ·</span> ${esc(f.takeaway)}</div>` : ""}`;
 }
 
 function renderCoach(c) {
