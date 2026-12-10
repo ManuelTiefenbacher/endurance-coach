@@ -514,7 +514,14 @@ def test_last_session_flags_easy_run_done_too_hard_and_fallback_gives_feedback()
     ls = metrics.last_session(acts, metrics.plan_adherence(hist, acts, today), zones, today)
     assert ls["plan_status"] == "hit" and ls["hr_zone"] == "Z3" and ls["rating"] == "too_hard" and not ls["is_today"]
     fb = ai._fallback_feedback(ls, today)
-    assert fb["about"].startswith("Yesterday's 10.1 km run") and "zone 2" in fb["comment"] and fb["rating"] == "too_hard"
+    assert fb["about"].startswith("Yesterday's 10.1 km run") and "zone 2" in fb["to_improve"] and fb["rating"] == "too_hard"
+    assert ls["execution_score"] <= 5 and "done in full" in fb["well_done"]
+    # well-executed threshold session: full duration, threshold reached -> high score, praise
+    hist["2026-12-09"]["today"].update(title="Threshold run", intensity="threshold")
+    acts[0].update(avg_hr=150, max_hr=172, aerobic_te=3.6)
+    ls = metrics.last_session(acts, metrics.plan_adherence(hist, acts, today), zones, today)
+    assert ls["execution_score"] == 10 and ls["rating"] == "strong" and not ls["improve"]
+    assert any("target intensity" in g for g in ls["good"])
     assert metrics.last_session(acts, None, zones, date(2026, 12, 20)) is None
 
 

@@ -495,3 +495,10 @@ canvas { max-width: 100%; }
 .fb-r { font-size: .72rem; font-weight: 600; padding: 2px 9px; border-radius: 999px; color: var(--fbc); border: 1px solid var(--fbc); }
 .fb-c { margin: 0 0 8px; line-height: 1.5; }
 .fb-t { font-size: .86rem; line-height: 1.45; }
+.fb-sc { margin-left: auto; font-size: .78rem; color: var(--muted); }
+.fb-sc b { font-size: 1.05rem; color: var(--scc); }
+.fb-l { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px; margin: 0 0 8px; font-size: .9rem; line-height: 1.45; }
+.fb-l > span { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding-top: 2px; }
+.fb-l p { margin: 0; }
+.fb-good > span { color: var(--green); } .fb-imp > span { color: var(--amber); }
+@media (max-width: 680px) { .fb-l { grid-template-columns: minmax(0, 1fr); gap: 2px; } }

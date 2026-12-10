@@ -570,14 +570,21 @@ const FEEDBACK_META = {
 
 function renderFeedback(f) {
   const el = $("#feedback-card");
-  el.hidden = !f?.comment;
-  if (el.hidden) return;
+  el.hidden = !f;
+  if (!f) return;
   const [icon, label, col] = FEEDBACK_META[f.rating] || ["💬", f.rating || "", "var(--accent)"];
   el.style.setProperty("--fbc", col);
+  el.hidden = !(f.comment || f.well_done || f.to_improve);
+  if (el.hidden) return;
+  const sc = f.execution_score;
+  const scCol = sc >= 8 ? "var(--green)" : sc >= 5 ? "var(--amber)" : "var(--red)";
   el.innerHTML = `
     <h2>Feedback on your last session ${src("ai")}</h2>
-    <div class="fb-head"><span class="fb-ic">${icon}</span><b>${esc(f.about)}</b><span class="fb-r">${esc(label)}</span></div>
-    <p class="fb-c">${esc(f.comment)}</p>
+    <div class="fb-head"><span class="fb-ic">${icon}</span><b>${esc(f.about)}</b><span class="fb-r">${esc(label)}</span>
+      ${sc ? `<span class="fb-sc" style="--scc:${scCol}" title="Execution quality vs the plan: duration, zones, structure, pacing">Execution <b>${sc}</b>/10</span>` : ""}</div>
+    ${f.comment ? `<p class="fb-c">${esc(f.comment)}</p>` : ""}
+    ${f.well_done ? `<div class="fb-l fb-good"><span>✓ Done well</span><p>${esc(f.well_done)}</p></div>` : ""}
+    ${f.to_improve ? `<div class="fb-l fb-imp"><span>↗ To improve</span><p>${esc(f.to_improve)}</p></div>` : ""}
     ${f.takeaway ? `<div class="fb-t"><span class="muted">Takeaway ·</span> ${esc(f.takeaway)}</div>` : ""}`;
 }
 

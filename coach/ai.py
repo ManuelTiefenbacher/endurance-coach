@@ -63,11 +63,14 @@ COACH_SCHEMA = {
             "properties": {
                 "about": {"type": "string", "description": "What it is about, e.g. 'Tuesday's 12 km tempo run'"},
                 "rating": {"type": "string", "enum": ["strong", "good", "mixed", "too_hard", "too_easy", "unplanned"]},
-                "comment": {"type": "string", "description": "2-4 sentences with numbers: what went well, what was off "
-                                                             "vs plan and zones, how the body responded"},
-                "takeaway": {"type": "string", "description": "One concrete lesson for the next similar session or for tomorrow"},
+                "execution_score": {"type": "integer", "description": "1-10: how well the session was executed versus the "
+                                                                       "plan (duration, zones, structure, pacing); 0 if unplanned"},
+                "well_done": {"type": "string", "description": "What was executed well, specific with numbers; empty if nothing"},
+                "to_improve": {"type": "string", "description": "What was off versus plan, zones or pacing and why it matters; "
+                                                                "empty if nothing"},
+                "takeaway": {"type": "string", "description": "One concrete, demanding instruction for the next similar session or tomorrow"},
             },
-            "required": ["about", "rating", "comment", "takeaway"],
+            "required": ["about", "rating", "execution_score", "well_done", "to_improve", "takeaway"],
             "additionalProperties": False,
         },
         "form": {
@@ -205,11 +208,20 @@ sleep, a recovery snack) and tomorrow morning. If it is too late for today's pla
 optional short or rest option and move the key session sensibly in the plan.
 - todays_activities lists what I already did today. If today's session is done, do not prescribe it again: `today` \
 describes what was done (or optional recovery/mobility), and today_focus is about recovering from it.
-- feedback: when last_session (my latest session from today or the last 2 days with plan_status, heart-rate zone and \
-script observations) or the last full day gives you something useful, talk to me like a coach right after the \
-session: what went well, what was off versus the plan and zones, how my body responded (sleep, Heart Rate \
-Variability (HRV), resting heart rate, body battery afterwards if available), and one takeaway. Mention the last \
-day (sleep, stress, steps, eating/drinking) when it matters. Be direct and specific; omit feedback if nothing is useful.
+- Coaching style: be demanding and challenging like a coach who wants me to reach my event goals. Hold high \
+standards, name sloppy execution plainly (easy runs too fast, intervals too slow or cut, sessions skipped or \
+shortened, uneven pacing, poor sleep or fuelling before key sessions) and say what it costs. Equally, state clearly \
+and specifically what was done well - real praise with numbers, never generic. Push for the next step when the data \
+allows it (e.g. extend the long run, hold the target pace longer), never at the expense of recovery signals.
+- Workout execution quality matters as much as volume: judge every recent session against what was planned - \
+duration, intensity zone (heart rate, pace, power), structure and pacing evenness - and also the execution over the \
+last 2 weeks (plan_adherence, activities). Consistent, well-executed sessions beat heroic single days.
+- feedback: when last_session (my latest session from today or the last 2 days with plan_status, heart-rate/pace/ \
+power zones, execution_score and the script's `good`/`improve` observations; averages can hide interval structure, \
+so use max heart rate and training effect too) or the last full day gives you something useful, talk to me like a \
+coach right after the session: execution_score, well_done, to_improve, how my body responded (sleep, Heart Rate \
+Variability (HRV), resting heart rate, body battery afterwards if available) and one takeaway. Mention the last day \
+(sleep, stress, steps, eating/drinking) when it matters. Omit feedback only if there is truly nothing useful.
 - You are not a doctor: for chest pain, dizziness, persistent pain or illness symptoms, advise seeing a physician.
 - athlete_chat_last_7d: questions the athlete asked you in the chat and your answers. Respect constraints \
 mentioned there (e.g. could not train on a day, swapped or moved a session) when planning.
@@ -217,7 +229,7 @@ mentioned there (e.g. could not train on a day, swapped or moved a session) when
 brackets, e.g. fitness (CTL), fatigue (ATL), form (TSB), load ratio (ATL/CTL), Heart Rate Variability (HRV), \
 resting heart rate (RHR), heart rate (HR), functional threshold power (FTP), lactate threshold heart rate (LTHR), \
 maximal oxygen uptake (VO2max). Units like bpm, km, min/km and W are fine.
-- Keep text concise and practical. Write in the requested language."""
+- Keep text concise, direct and practical. Write in the requested language."""
 
 CHAT_SCHEMA = {
     "type": "object",
@@ -502,22 +514,26 @@ def _fallback_form(form: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 FEEDBACK_TAKEAWAY = {
-    "too_hard": "Keep easy sessions truly easy: slow down or walk on hills to stay in endurance zone 2.",
-    "mixed": "Next time stick closer to the planned duration and targets - or adjust the plan if it does not fit your day.",
-    "unplanned": "Fine to move - just count it in the week's load and keep the key sessions.",
-    "good": "Well executed - keep this consistency.",
+    "too_hard": "Next easy session: cap heart rate at the top of endurance zone 2 - slow down or walk the hills, no exceptions.",
+    "too_easy": "Next key session: hit the target zone in every interval - that is where the fitness comes from.",
+    "mixed": "Next time execute the full planned session as written - or change the plan beforehand, not halfway through.",
+    "unplanned": "Extra sessions only count if the key sessions stay fresh - keep the plan in charge.",
+    "good": "Solid - now repeat this quality in every session this week.",
+    "strong": "Textbook execution - this is the standard. Repeat it.",
 }
 
 
 def _fallback_feedback(ls: dict[str, Any] | None, today: date) -> dict[str, Any] | None:
-    if not ls or not ls.get("points"):
+    if not ls or not (ls.get("good") or ls.get("improve")):
         return None
     act = ls["activity"]
     d = date.fromisoformat(act["date"])
     when = "Today's" if d == today else "Yesterday's" if d == today - timedelta(days=1) else f"{d.strftime('%A')}'s"
     dist = f" {act['distance_km']} km" if act.get("distance_km") else f" {round(act.get('duration_min') or 0)} min"
     return {"about": f"{when}{dist} {act.get('sport') or 'session'} ({act.get('name') or ''})".replace(" ()", ""),
-            "rating": ls["rating"], "comment": " ".join(ls["points"]), "takeaway": FEEDBACK_TAKEAWAY.get(ls["rating"], "")}
+            "rating": ls["rating"], "execution_score": ls.get("execution_score") or 0,
+            "well_done": " ".join(ls.get("good") or []), "to_improve": " ".join(ls.get("improve") or []),
+            "takeaway": FEEDBACK_TAKEAWAY.get(ls["rating"], "")}
 
 
 def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[str, Any]:

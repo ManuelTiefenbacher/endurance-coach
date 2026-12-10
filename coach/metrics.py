@@ -690,7 +690,7 @@ def plan_adherence(coach_history: dict[str, Any], activities: Iterable[dict], to
             continue
         rows.append({
             "date": iso, "status": status, "ratio": ratio,
-            "planned": {k: planned.get(k) for k in ("sport", "title", "duration_min", "intensity")} if planned else None,
+            "planned": {k: planned.get(k) for k in ("sport", "title", "duration_min", "intensity", "structure")} if planned else None,
             "done": [{"sport": a.get("sport"), "name": a.get("name"), "duration_min": a.get("duration_min")} for a in acts],
         })
     if not rows:
@@ -795,9 +795,27 @@ def _hr_zone(avg_hr: float | None, zones: list[dict[str, Any]]) -> dict[str, Any
     return zones[-1] if avg_hr > (zones[-1]["lo"] or 0) else zones[0]
 
 
+def _pace_zone(pace_min: float | None, tpace: str | None) -> dict[str, Any] | None:
+    """Run pace zone of an average pace (decimal min/km) relative to threshold pace."""
+    t = parse_hms(tpace) if tpace else None
+    if not pace_min or not t:
+        return None
+    ratio = pace_min * 60 / t
+    for z, n, lo, hi in RUN_PACE_ZONES:  # lo/hi = factors of threshold pace (higher = slower)
+        if (lo is None or ratio >= lo) and (hi is None or ratio < hi):
+            return {"zone": z, "name": n, "pace": _fmt_pace(pace_min * 60)}
+    return None
+
+
+def _power_zone(watts: float | None, zones: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not watts or not zones:
+        return None
+    return next((z for z in zones if watts >= (z["lo"] or 0) and (z["hi"] is None or watts <= z["hi"])), zones[-1])
+
+
 def last_session(activities: list[dict[str, Any]], adherence: dict[str, Any] | None, zones: dict[str, Any],
                  today: date, days: int = 2) -> dict[str, Any] | None:
-    """Script review of the most recent session (today or the last `days` days): planned vs done, intensity, effect."""
+    """Execution review of the most recent session (today or the last `days` days) against the plan and the zones."""
     since = (today - timedelta(days=days)).isoformat()
     recent = [a for a in activities if since <= (a.get("date") or "") <= today.isoformat()]
     if not recent:
@@ -805,51 +823,89 @@ def last_session(activities: list[dict[str, Any]], adherence: dict[str, Any] | N
     act = max(recent, key=lambda a: a.get("start") or a.get("date") or "")
     row = next((r for r in (adherence or {}).get("days") or [] if r["date"] == act["date"]), None)
     planned = (row or {}).get("planned")
+    status = (row or {}).get("status")
     sport = act.get("sport")
-    zone = _hr_zone(act.get("avg_hr"), ((zones or {}).get(sport) or {}).get("hr") or []) if sport in ("run", "bike") else None
-    z2 = next((z for z in ((zones or {}).get(sport) or {}).get("hr") or [] if z["zone"] == "Z2"), None) if sport in ("run", "bike") else None
+    sz = (zones or {}).get(sport) or {}
+    hr_zones = sz.get("hr") or []
+    zone = _hr_zone(act.get("avg_hr"), hr_zones) if sport in ("run", "bike") else None
+    z2 = next((z for z in hr_zones if z["zone"] == "Z2"), None)
+    pz = _pace_zone(act.get("pace"), sz.get("threshold_pace")) if sport == "run" else None
+    watts = act.get("norm_power") or act.get("avg_power")
+    wz = _power_zone(watts, sz.get("power") or []) if sport == "bike" else None
     intensity = (planned or {}).get("intensity")
+    easy, hard = intensity in EASY_INTENSITIES, intensity in HARD_INTENSITIES
     te = act.get("aerobic_te")
-    points: list[str] = []
-    rating = "good"
-    if planned and planned.get("sport") not in (None, "rest"):
-        status = row["status"]
-        want = planned.get("duration_min")
+    good: list[str] = []
+    improve: list[str] = []
+    penalty = 0
+    hr_txt = f"{round(act['avg_hr'])} bpm" if act.get("avg_hr") else ""
+
+    if planned and planned.get("sport") == "rest":
+        improve.append("A rest day was planned - this session was extra load; recovery days are part of the plan.")
+        penalty += 3
+    elif planned:
+        want, done = planned.get("duration_min") or 0, round(act.get("duration_min") or 0)
         if status == "hit":
-            points.append(f"Planned session done: {planned.get('title')} ({want} min planned, {round(act.get('duration_min') or 0)} min done).")
+            good.append(f"Planned session done in full: {planned.get('title')} ({done} of {want} min).")
         elif status == "partial":
-            rating = "mixed"
-            points.append(f"Shorter or different than planned: {planned.get('title')} ({want} min planned, "
-                          f"{round(act.get('duration_min') or 0)} min done).")
-    elif planned and planned.get("sport") == "rest":
-        rating = "mixed"
-        points.append("A rest day was planned - this session was extra load.")
-    if zone and z2 and intensity in EASY_INTENSITIES and z2.get("hi") and act["avg_hr"] > z2["hi"]:
-        rating = "too_hard"
-        points.append(f"Average heart rate {round(act['avg_hr'])} bpm was in {zone['name'].lower()} zone ({zone['zone']}), above "
-                      f"endurance zone 2 ({z2['lo']}-{z2['hi']} bpm) - an easy session should stay easy.")
-    elif zone and intensity in EASY_INTENSITIES:
-        points.append(f"Average heart rate {round(act['avg_hr'])} bpm in {zone['name'].lower()} zone ({zone['zone']}) - well controlled.")
-    elif zone and intensity in HARD_INTENSITIES and zone["zone"] in ("Z1", "Z2"):
-        rating = "mixed"
-        points.append(f"Average heart rate {round(act['avg_hr'])} bpm only in {zone['name'].lower()} zone ({zone['zone']}) "
-                      f"for a {intensity} session - check whether the intervals hit their targets.")
-    elif zone:
-        points.append(f"Average heart rate {round(act['avg_hr'])} bpm in {zone['name'].lower()} zone ({zone['zone']}).")
-    if te and te >= 4.0 and intensity in EASY_INTENSITIES:
-        rating = "too_hard"
-        points.append(f"Aerobic training effect {te} is high for an easy session - plan extra recovery.")
-    elif te:
-        points.append(f"Aerobic training effect {te}" + (f" ({str(act.get('te_label')).replace('_', ' ').lower()})." if act.get("te_label") else "."))
+            improve.append(f"Cut short or changed: {planned.get('title')} - {done} of {want} min planned.")
+            penalty += 3
+    if zone and easy and z2 and z2.get("hi") and act["avg_hr"] > z2["hi"]:
+        improve.append(f"Average heart rate {hr_txt} was in {zone['name'].lower()} zone ({zone['zone']}), above endurance "
+                       f"zone 2 ({z2['lo']}-{z2['hi']} bpm). Easy means easy - this costs recovery and blunts the next key session.")
+        penalty += 3
+    elif zone and easy:
+        good.append(f"Disciplined intensity: average heart rate {hr_txt} in {zone['name'].lower()} zone ({zone['zone']}).")
+    if pz and easy and pz["zone"] in ("Z3", "Z4", "Z5"):
+        improve.append(f"Average pace {pz['pace']}/km is {pz['name'].lower()} pace ({pz['zone']}) - too fast for an easy run.")
+        penalty += 1
+    if hard:
+        lo4 = next((z["lo"] for z in hr_zones if z["zone"] == "Z4"), None)
+        if lo4 and act.get("max_hr") and act["max_hr"] >= lo4:
+            good.append(f"Reached the target intensity: max heart rate {round(act['max_hr'])} bpm (threshold zone from {lo4} bpm).")
+        elif lo4 and act.get("max_hr"):
+            improve.append(f"Max heart rate only {round(act['max_hr'])} bpm - the {intensity} efforts never reached threshold "
+                           f"zone ({lo4}+ bpm). Commit to the hard parts.")
+            penalty += 3
+    if wz:
+        kind = "normalized" if act.get("norm_power") else "average"
+        if easy and wz["zone"] not in ("Z1", "Z2"):
+            improve.append(f"Power {round(watts)} W ({kind}) was {wz['name'].lower()} zone ({wz['zone']}) - too hard for an easy ride.")
+            penalty += 2
+        else:
+            good.append(f"Power {round(watts)} W ({kind}) in {wz['name'].lower()} zone ({wz['zone']}).")
+    if sport == "bike" and act.get("norm_power") and act.get("avg_power") and (easy or intensity is None):
+        vi = act["norm_power"] / act["avg_power"]
+        if vi > 1.10:
+            improve.append(f"Uneven pacing (variability index {vi:.2f}): surges cost energy - ride steadier.")
+            penalty += 1
+        elif vi <= 1.05:
+            good.append(f"Very even pacing (variability index {vi:.2f}).")
+    if te and te >= 4.0 and easy:
+        improve.append(f"Aerobic training effect {te} is far too high for an easy session.")
+        penalty += 2
+    if not good and not improve:
+        if zone:
+            good.append(f"Average heart rate {hr_txt} in {zone['name'].lower()} zone ({zone['zone']}).")
+        if te:
+            good.append(f"Aerobic training effect {te}" + (f" ({str(act.get('te_label')).replace('_', ' ').lower()})." if act.get("te_label") else "."))
+
+    score = max(1, 10 - penalty) if planned else None
     if not planned:
-        rating = "unplanned" if rating == "good" else rating
+        rating = "unplanned"
+    elif any("too hard" in t or "above endurance" in t or "far too high" in t for t in improve):
+        rating = "too_hard"
+    elif hard and penalty >= 3 and status == "hit":
+        rating = "too_easy"
+    else:
+        rating = "strong" if score >= 9 else "good" if score >= 7 else "mixed"
     keep = ("date", "start", "sport", "name", "distance_km", "duration_min", "pace", "avg_hr", "max_hr", "avg_power",
             "norm_power", "cadence", "elev_gain_m", "training_load", "aerobic_te", "anaerobic_te", "te_label")
     return {"activity": {k: act[k] for k in keep if act.get(k) is not None},
-            "planned": planned, "plan_status": (row or {}).get("status"),
-            "hr_zone": zone["zone"] if zone else None, "rating": rating, "points": points,
-            "is_today": act["date"] == today.isoformat()}
-
+            "planned": planned, "plan_status": status,
+            "hr_zone": zone["zone"] if zone else None, "pace_zone": pz["zone"] if pz else None,
+            "power_zone": wz["zone"] if wz else None, "execution_score": score, "rating": rating,
+            "good": good, "improve": improve, "is_today": act["date"] == today.isoformat()}
 
 # ---------------------------------------------------------------- illness check
 
