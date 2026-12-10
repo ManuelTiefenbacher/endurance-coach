@@ -502,3 +502,68 @@ canvas { max-width: 100%; }
 .fb-l p { margin: 0; }
 .fb-good > span { color: var(--green); } .fb-imp > span { color: var(--amber); }
 @media (max-width: 680px) { .fb-l { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+
+/* ======================================================================
+   Design refresh: sharper, edgier look (overrides the base styles above)
+   ====================================================================== */
+:root { --bg: #07090d; --panel: #0f141b; --panel-2: #161d27; --line: #1e2732; --r: 3px; --cut: 9px; }
+body {
+  background:
+    radial-gradient(1200px 500px at 15% -10%, rgba(76, 194, 255, .09), transparent 60%),
+    radial-gradient(900px 400px at 100% 0%, rgba(255, 122, 69, .06), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+.brand { font-weight: 800; font-style: italic; letter-spacing: -.03em; text-transform: uppercase; font-size: 1.2rem; }
+.brand b { background: linear-gradient(90deg, var(--accent), #8a7dff); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 800; }
+
+/* panels: hard corners, subtle depth, accent edge on hover */
+.panel, .kpi, .sec, .lock-card, .focus-bar, .ai-warn, .ill-warn, .chat, dialog.modal {
+  border-radius: var(--r);
+}
+.panel, .kpi {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .025), transparent 40%), var(--panel);
+  border-color: var(--line); transition: border-color .15s;
+}
+.panel:hover, .kpi:hover { border-color: #2a3747; }
+.sec-b > .panel, .sec-b .row > .panel { background: linear-gradient(180deg, rgba(255, 255, 255, .02), transparent 40%), var(--bg); }
+.sec { background: rgba(15, 20, 27, .72); border-color: var(--line); }
+.sec > summary:hover { border-radius: var(--r); }
+
+/* headings: tight caps with an accent tick */
+h2 { color: #9aa8b7; letter-spacing: .12em; font-weight: 700; }
+h2::before { content: ""; flex: none; width: 3px; height: 11px; background: var(--accent); transform: skewX(-18deg); }
+.sec-t { font-size: .86rem; font-weight: 800; letter-spacing: .14em; }
+.sec > summary::before { content: ""; width: 7px; height: 7px; border: solid var(--accent); border-width: 0 2px 2px 0;
+  transform: rotate(-45deg); transition: transform .15s; margin: 0 2px; font-size: 0; }
+.sec[open] > summary::before { transform: rotate(45deg); }
+
+/* inputs and buttons: square, angled primary buttons */
+input[type=password], #user, select, .feel input { border-radius: var(--r); }
+button, .btn { border-radius: var(--r); }
+.btn:not(.ghost), .ai-gen, #feel-send, .chat-open {
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+  border-radius: 0; text-transform: uppercase; letter-spacing: .06em; font-size: .82rem; font-weight: 800;
+  background: linear-gradient(135deg, var(--accent), #6aa8ff); transition: filter .15s, transform .1s;
+}
+.btn:not(.ghost):hover, .ai-gen:hover, #feel-send:hover, .chat-open:hover { filter: brightness(1.12); }
+.btn:not(.ghost):active, .ai-gen:active, #feel-send:active { transform: translateY(1px); }
+.chat-open { background: linear-gradient(135deg, #4cc2ff, #ff7a45); }
+.btn.ghost { border-radius: var(--r); }
+
+/* tiles and pickers */
+.fm-s, .mood, .fuel, .tag, .fb-r, .g-send { border-radius: var(--r); }
+.focus-bar { border-left-width: 3px; background: linear-gradient(90deg, rgba(76, 194, 255, .10), transparent 70%), var(--panel); }
+
+/* ---------- mobile: no outer section frames, full width for content ---------- */
+@media (max-width: 680px) {
+  :root { --gap: 8px; }
+  main { padding: 6px 6px 80px; }
+  .sec { background: transparent; border: 0; border-radius: 0; }
+  .sec > summary { padding: 14px 2px 8px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+  .sec > summary:hover { background: transparent; }
+  .sec-b { padding: 0; }
+  .sec-b > .panel, .sec-b .row > .panel { background: linear-gradient(180deg, rgba(255, 255, 255, .025), transparent 40%), var(--panel); }
+  .panel { padding: 10px; }
+  .feel .mood, .feel .fuel { flex: 1 1 100%; justify-content: space-between; }
+}
