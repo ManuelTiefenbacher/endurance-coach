@@ -567,3 +567,23 @@ button, .btn { border-radius: var(--r); }
   .panel { padding: 10px; }
   .feel .mood, .feel .fuel { flex: 1 1 100%; justify-content: space-between; }
 }
+
+/* ---------- form tiles link to the Data section ---------- */
+.fm-s[data-goto] { position: relative; cursor: pointer; transition: transform .12s, filter .12s; }
+.fm-s[data-goto]::after { content: "↗"; position: absolute; top: 3px; right: 6px; font-size: .66rem; color: var(--muted); opacity: .55; }
+.fm-s[data-goto]:hover { filter: brightness(1.18); transform: translateY(-1px); }
+.fm-s[data-goto]:hover::after { opacity: 1; color: var(--text); }
+.fm-s[data-goto]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@keyframes flash { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 20%, 60% { box-shadow: 0 0 0 2px var(--accent), 0 0 24px rgba(76, 194, 255, .35); } }
+.panel.flash { animation: flash 2.2s ease-out; border-color: var(--accent); }
+
+/* ---------- (i) explanation popover ---------- */
+.info-pop { position: fixed; z-index: 100; width: min(320px, calc(100vw - 16px)); padding: 12px 30px 10px 12px;
+  background: #121a24; border: 1px solid #2a3747; border-left: 3px solid var(--accent); border-radius: var(--r);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .55); font-size: .86rem; line-height: 1.45; color: var(--text); }
+.info-pop p { margin: 0 0 8px; }
+.info-pop a { color: var(--accent); font-size: .8rem; font-weight: 600; text-decoration: none; }
+.info-pop a:hover { text-decoration: underline; }
+.info-pop .ip-x { position: absolute; top: 4px; right: 4px; background: transparent; color: var(--muted); padding: 3px 7px; font-size: .8rem; clip-path: none; }
+.info-pop .ip-x:hover { color: var(--text); }
+@media (max-width: 680px) { .info { width: 18px; height: 18px; font-size: 11px; } }

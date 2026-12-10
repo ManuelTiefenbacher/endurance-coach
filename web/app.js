@@ -69,8 +69,43 @@ const GLOSSARY = {
 };
 const info = (key) => {
   const g = GLOSSARY[key];
-  return g ? `<a class="info" href="${g[1]}" target="_blank" rel="noopener noreferrer" title="${esc(g[0])}\n\nClick for a detailed explanation." aria-label="What is this?">i</a>` : "";
+  return g ? `<a class="info" href="${g[1]}" data-info="${key}" target="_blank" rel="noopener noreferrer" title="${esc(g[0])}" aria-label="What is this?">i</a>` : "";
 };
+
+// Clicking (i) opens the explanation in a popover (the external link is optional inside it) instead of leaving the page.
+function closeInfo() { document.getElementById("info-pop")?.remove(); }
+function openInfo(a) {
+  const g = GLOSSARY[a.dataset.info];
+  if (!g) return;
+  closeInfo();
+  const pop = document.createElement("div");
+  pop.id = "info-pop";
+  pop.className = "info-pop";
+  pop.setAttribute("role", "dialog");
+  pop.innerHTML = `<button type="button" class="ip-x" aria-label="Close">✕</button><p>${esc(g[0])}</p>
+    <a href="${g[1]}" target="_blank" rel="noopener noreferrer">Read more ↗</a>`;
+  document.body.appendChild(pop);
+  const r = a.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
+  const top = r.bottom + 8 + h < window.innerHeight ? r.bottom + 8 : Math.max(8, r.top - h - 8);
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.("a.info[data-info]");
+  if (a) {
+    e.preventDefault();
+    e.stopPropagation();  // e.g. do not toggle a section or follow a clickable tile
+    if (document.getElementById("info-pop")?.dataset.for === a.dataset.info) return closeInfo();
+    openInfo(a);
+    document.getElementById("info-pop").dataset.for = a.dataset.info;
+    return;
+  }
+  if (e.target.closest?.(".ip-x") || !e.target.closest?.("#info-pop")) closeInfo();
+}, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeInfo(); });
+window.addEventListener("scroll", closeInfo, { passive: true });
+window.addEventListener("resize", closeInfo);
 const hydrateInfo = (root = document) => root.querySelectorAll("[data-term]").forEach((el) => { el.outerHTML = info(el.dataset.term); });
 
 // ------------------------------------------------------------------ data-source badges
@@ -1378,7 +1413,7 @@ function renderForm(s, coach) {
     const lbl = (x, side) => (x == null ? "" : `<em class="${side}" style="left:${pos(x)}%">${fmt(x)}</em>`);
     return { st: zones[i][1], html: `<div class="fm-scale" title="limits of the current zone: ${lo == null ? "–" : fmt(lo)} … ${hi == null ? "–" : fmt(hi)}"><div class="bar">${segs}<i style="left:${pos(v)}%"></i></div><div class="lim">${lbl(lo, "lo")}${lbl(hi, "hi")}</div></div>` };
   };
-  const stat = (k, v, sub, sc = { st: "", html: "" }) => `<div class="fm-s ${sc.st ? `s-${sc.st}` : ""}"><span class="muted">${k}</span><b>${v}</b><span class="small">${sub}</span>${sc.html}</div>`;
+  const stat = (k, v, sub, sc = { st: "", html: "" }, go = "chart-fitness") => `<div class="fm-s ${sc.st ? `s-${sc.st}` : ""}" data-goto="${go}" role="button" tabindex="0" title="Show details in the Data section"><span class="muted">${k}</span><b>${v}</b><span class="small">${sub}</span>${sc.html}</div>`;
   const atlRatio = f.ctl ? f.atl / f.ctl : null;
   const ai = coach.form || {};
   const aiSrc = coach.source === "fallback" ? "script" : "ai";
@@ -1400,12 +1435,12 @@ function renderForm(s, coach) {
           ${stat(`Load ratio ${info("acwr")}`, f.acwr == null ? "–" : f.acwr.toFixed(2), "target 0.8–1.3",
             scale(f.acwr, [0.4, 2], [[0.8, "warn"], [1.3, "good"], [1.5, "warn"], [2, "bad"]], "", 1))}
           ${f.hrv_vs_baseline_pct != null ? stat(`HRV ${info("hrv")}`, `${sign(f.hrv_vs_baseline_pct)} %`, "vs baseline",
-            scale(f.hrv_vs_baseline_pct, [-20, 15], [[-7, "bad"], [-2, "warn"], [15, "good"]], " %")) : ""}
+            scale(f.hrv_vs_baseline_pct, [-20, 15], [[-7, "bad"], [-2, "warn"], [15, "good"]], " %"), "chart-hrv") : ""}
           ${f.fuel_7d ? stat("Eat &amp; drink", `${f.fuel_7d.score_pct} %`,
             `<span title="${esc(f.fuel_7d.note)}">${{ supports: "supports form", neutral: "mostly fine", limits: "holds you back" }[f.fuel_7d.effect] || ""} · ${f.fuel_7d.days_logged}/${f.fuel_7d.days} d</span>`,
-            { ...scale(f.fuel_7d.score_pct, [0, 100], [[60, "bad"], [80, "warn"], [100, "good"]], " %"), st: { supports: "good", neutral: "warn", limits: "bad" }[f.fuel_7d.effect] }) : ""}
+            { ...scale(f.fuel_7d.score_pct, [0, 100], [[60, "bad"], [80, "warn"], [100, "good"]], " %"), st: { supports: "good", neutral: "warn", limits: "bad" }[f.fuel_7d.effect] }, "chart-mood") : ""}
           ${f.sleep_h_7d != null ? stat("Sleep", `${num(f.sleep_h_7d, 1)} h`, "Ø 7 d",
-            scale(f.sleep_h_7d, [5, 9.5], [[7, "bad"], [7.5, "warn"], [9.5, "good"]], " h", 1)) : ""}
+            scale(f.sleep_h_7d, [5, 9.5], [[7, "bad"], [7.5, "warn"], [9.5, "good"]], " h", 1), "chart-sleep") : ""}
         </div>
         <div class="fm-legend small muted"><i class="lg-good">good</i><i class="lg-warn">watch</i><i class="lg-bad">act now</i></div>
         <div class="chart fm-chart"><canvas id="chart-form"></canvas></div>
@@ -1418,6 +1453,25 @@ function renderForm(s, coach) {
       </div>
     </div>`;
 }
+
+// Form tiles -> open the Data section at the matching chart and highlight it.
+function gotoData(chartId) {
+  const sec = $("#sec-data"), panel = document.getElementById(chartId)?.closest(".panel");
+  if (!sec || !panel) return;
+  if (!sec.open) sec.open = true;  // the toggle handler draws the charts
+  requestAnimationFrame(() => {
+    panel.scrollIntoView({ behavior: "smooth", block: "center" });
+    panel.classList.remove("flash");
+    void panel.offsetWidth;
+    panel.classList.add("flash");
+    setTimeout(() => panel.classList.remove("flash"), 2200);
+  });
+}
+$("#form-card").addEventListener("click", (e) => { const t = e.target.closest(".fm-s[data-goto]"); if (t) gotoData(t.dataset.goto); });
+$("#form-card").addEventListener("keydown", (e) => {
+  const t = e.target.closest(".fm-s[data-goto]");
+  if (t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); gotoData(t.dataset.goto); }
+});
 
 function renderFormChart(s) {
   const series = (s.fitness?.series || []).slice(-28);
