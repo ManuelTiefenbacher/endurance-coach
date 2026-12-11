@@ -171,7 +171,11 @@ own password), so every user can start workflow runs, but nobody can decrypt ano
   recoveries and cool-down, and HR / pace / power targets parsed from the description (otherwise an HR
   band for the planned intensity), and schedules it in the Garmin calendar (past dates → today). Sync
   your watch to get it. Sending again replaces the earlier version. Supported: run, bike, swim,
-  strength, mobility.
+  strength, mobility. Main-set targets come only from the main set; warm-up / cool-down get their own.
+- **Two sessions per day** (e.g. easy run + strength) are planned as a main workout plus a *2nd session*
+  and sent to Garmin as two independent workouts; combined entries like "Easy run + strength" are split
+  automatically. Plan adherence counts both; the session feedback judges each activity against its own session.
+- **Strength / mobility durations** use elapsed time including rests between sets (endurance: moving time).
 - **Race outlook**: Garmin's prediction is labelled *If you raced today* (current fitness); the AI adds
   a separate *race-day projection* that accounts for the weeks of training left.
 - **💬 Ask the coach** (bottom-right): ask situational questions such as "I cannot train today – what

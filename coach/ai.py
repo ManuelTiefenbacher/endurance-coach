@@ -27,6 +27,20 @@ WORKOUT_SCHEMA = {
         "intensity": {"type": "string", "enum": INTENSITY_ENUM},
         "structure": {"type": "string", "description": "Warm-up / main set / cool-down with pace, HR or power targets"},
         "purpose": {"type": "string"},
+        "second": {
+            "type": "object",
+            "description": "Optional second, independent session on the same day in another sport (e.g. strength after "
+                           "an easy run). Omit when there is only one session.",
+            "properties": {
+                "sport": {"type": "string", "enum": SPORT_ENUM},
+                "title": {"type": "string"},
+                "duration_min": {"type": "integer"},
+                "intensity": {"type": "string", "enum": INTENSITY_ENUM},
+                "structure": {"type": "string", "description": "Exercises / sets / targets of this session only"},
+            },
+            "required": ["sport", "title", "duration_min", "intensity", "structure"],
+            "additionalProperties": False,
+        },
     },
     "required": ["date", "sport", "title", "duration_min", "intensity", "structure", "purpose"],
     "additionalProperties": False,
@@ -175,6 +189,9 @@ stress or high load is a sign of non-functional overreaching - mention it and re
 - Give concrete, executable workouts: warm-up, main set, cool-down with pace (min/km), HR (bpm) and/or power targets \
 taken from training_zones (heart-rate zones from the lactate threshold, threshold pace zones, power zones from FTP) \
 and goal paces; name the zone, e.g. "endurance zone 2 (138-146 bpm)". Respect availability, rest day and constraints.
+- One workout = one sport. When a day has two sessions (e.g. easy run + strength), describe only the main session in \
+title / duration_min / structure and put the other one into `second` with its own sport, duration, intensity and \
+structure - they are sent to Garmin as two independent workouts. Bricks (bike directly into run) stay sport "brick".
 - athlete_fuel_last_28d is a rough daily feeling of how the athlete ate (food) and drank (drink): "nothing", \
 "too_little", "right", "too_much" or "unhealthy" (nothing healthy); no calorie counts. Under-fuelling or not drinking \
 before hard or long sessions matters most. Relate low values to energy, recovery, Heart Rate Variability (HRV) and \

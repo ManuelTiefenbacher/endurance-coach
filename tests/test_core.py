@@ -549,3 +549,58 @@ def test_technique_compares_with_similar_pace_runs_and_flags_imbalance():
     fb = ai._fallback_feedback(ls, date(2026, 12, 10))
     assert "Cadence 176" in fb["technique_good"] and "Ground contact" in fb["technique_watch"]
     assert metrics.technique({"date": "2026-12-09", "sport": "strength"}, hist) is None
+
+def test_combined_run_and_strength_become_two_garmin_workouts_with_main_set_targets():
+    from coach import garmin_workout as gw, pipeline
+    w = {"date": "2026-12-11", "sport": "run", "title": "Easy run + strength", "duration_min": 70, "intensity": "easy",
+         "structure": "10 min warm-up at 120-130 bpm, 40 min easy in endurance zone 2 (138-146 bpm), 5 min cool-down. "
+                      "Then 20 min strength: 3x10 squats, 3x10 lunges, 3x30 s plank.", "purpose": "Base + robustness"}
+    main, second = gw.sessions(w)
+    assert (main["sport"], main["title"], main["duration_min"]) == ("run", "Easy run", 50) and "squats" not in main["structure"]
+    assert (second["sport"], second["duration_min"], second["date"]) == ("strength", 20, "2026-12-11") and "squats" in second["structure"]
+    steps = gw.build_workout(main)["workoutSegments"][0]["workoutSteps"]
+    assert [s["stepType"]["stepTypeKey"] for s in steps] == ["warmup", "interval", "cooldown"]
+    assert (steps[0]["targetValueOne"], steps[1]["targetValueOne"], steps[1]["targetValueTwo"]) == (120, 138, 146)
+    assert gw.build_workout(second)["sportType"]["sportTypeKey"] == "strength_training"
+    assert gw.split_combined({**w, "title": "Easy run", "structure": "Keep the score easy"})["title"] == "Easy run"
+
+    calls = []
+
+    class Fake:
+        def upload_workout(self, payload):
+            calls.append(("upload", payload["sportType"]["sportTypeKey"], payload["estimatedDurationInSecs"]))
+            return {"workoutId": 100 + len(calls)}
+
+        def schedule_workout(self, wid, day):
+            calls.append(("schedule", wid, day))
+
+        def delete_workout(self, wid):
+            calls.append(("delete", wid))
+
+    store = {}
+    e = pipeline.send_to_garmin(store, date(2026, 12, 11), {"id": "a", "key": "k", "workout": w}, client_factory=Fake)
+    assert e["error"] is None and len(e["workout_ids"]) == 2
+    assert [c[1:] for c in calls if c[0] == "upload"] == [("running", 3000), ("strength_training", 1200)]
+    pipeline.send_to_garmin(store, date(2026, 12, 11), {"id": "b", "key": "k", "workout": w}, client_factory=Fake)
+    assert {("delete", i) for i in e["workout_ids"]} <= set(calls)
+
+
+def test_strength_duration_includes_set_rests_and_two_sessions_count_for_adherence():
+    from coach import garmin
+    act = garmin.extract_activity({"activityId": 1, "activityType": {"typeKey": "strength_training"},
+                                   "startTimeLocal": "2026-12-10 18:00:00", "duration": 37 * 60, "movingDuration": 18 * 60})
+    assert act["duration_min"] == 37
+    today = date(2026, 12, 10)
+    plan = {"date": "2026-12-10", "sport": "run", "title": "Easy run", "duration_min": 45, "intensity": "easy",
+            "second": {"sport": "strength", "title": "Strength", "duration_min": 40, "intensity": "moderate", "structure": ""}}
+    hist = {"2026-12-10": {"today": plan}}
+    run = {"date": "2026-12-10", "start": "2026-12-10 07:00:00", "sport": "run", "duration_min": 46}
+    adh = metrics.plan_adherence(hist, [run], today)
+    assert adh["days"][-1]["status"] == "partial"  # strength still open
+    ls = metrics.last_session([run], adh, {}, today)
+    assert ls["plan_status"] == "hit" and ls["planned"]["title"] == "Easy run"
+    acts = [run, {**act, "date": "2026-12-10"}]
+    adh = metrics.plan_adherence(hist, acts, today)
+    assert adh["days"][-1]["status"] == "hit"
+    ls = metrics.last_session(acts, adh, {}, today)
+    assert ls["planned"]["sport"] == "strength" and any("37 of 40" in g for g in ls["good"])

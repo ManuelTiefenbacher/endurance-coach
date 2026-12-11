@@ -117,6 +117,31 @@ def _number(steps: list[dict[str, Any]], start: int = 1) -> int:
     return order
 
 
+_WU = r"warm[\s-]?up|\bWU\b|einlaufen|einrollen"
+_CD = r"cool[\s-]?down|\bCD\b|auslaufen|ausrollen"
+
+
+def _segments(text: str) -> tuple[str, str, str]:
+    """(warm-up, main set, cool-down) text: clauses are split at line breaks, sentences, ';' and ', '."""
+    wu, main, cd = [], [], []
+    for clause in re.split(r"\n|(?<=[.;])\s+|,\s+|\s+\bthen\b\s+", text):
+        (wu if re.search(_WU, clause, re.I) else cd if re.search(_CD, clause, re.I) else main).append(clause)
+    return " ".join(wu), " ".join(main), " ".join(cd)
+
+
+def _explicit_target(sport: str, text: str, hard: bool) -> dict[str, Any] | None:
+    hrs, paces, watts = _hr_ranges(text), _paces(text), _watts(text)
+    if sport == "run" and paces and hard:
+        return _target("pace", *max(paces, key=lambda p: p[1]))
+    if sport == "bike" and watts:
+        return _target("power", *(max(watts) if hard else watts[0]))
+    if hrs:
+        return _target("hr", *(max(hrs, key=lambda r: r[1]) if hard else hrs[0]))
+    if sport == "run" and paces:
+        return _target("pace", *paces[0])
+    return None
+
+
 def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None) -> dict[str, Any]:
     sport = w.get("sport")
     if sport not in SPORTS:
@@ -127,18 +152,14 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None) -> dict[s
     total = max(int(w.get("duration_min") or 30), 5) * 60
     text = str(w.get("structure") or "")
 
-    # Main-set target: explicit values from the text, else an HR band for the planned intensity.
-    main_target = None
+    # Main-set target from the main-set text only (warm-up/cool-down values must not leak into it),
+    # else an HR band for the planned intensity. Warm-up and cool-down get their own explicit targets.
+    main_target = wu_target = cd_target = None
     if sport in ("run", "bike"):
-        hrs, paces, watts = _hr_ranges(text), _paces(text), _watts(text)
-        hard = intensity in HARD
-        if sport == "run" and paces and hard:
-            main_target = _target("pace", *max(paces, key=lambda p: p[1]))
-        elif sport == "bike" and watts:
-            main_target = _target("power", *(max(watts) if hard else watts[0]))
-        elif hrs:
-            main_target = _target("hr", *(max(hrs, key=lambda r: r[1]) if hard else hrs[0]))
-        elif hr and hr.get("max") and hr.get("rest") and intensity in HRR_BANDS:
+        wu_text, main_text, cd_text = _segments(text)
+        main_target = _explicit_target(sport, main_text, intensity in HARD)
+        wu_target, cd_target = _explicit_target(sport, wu_text, False), _explicit_target(sport, cd_text, False)
+        if not main_target and hr and hr.get("max") and hr.get("rest") and intensity in HRR_BANDS:
             lo, hi = HRR_BANDS[intensity]
             rest, mx = hr["rest"], hr["max"]
             main_target = _target("hr", round(rest + lo * (mx - rest)), round(rest + hi * (mx - rest)))
@@ -147,10 +168,10 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None) -> dict[s
     if sport in ("run", "bike", "swim"):
         reps = re.search(rf"(\d{{1,2}})\s*[x×]\s*{_N}\s*{_T}", text, re.I)
         hard = intensity in HARD or bool(reps)
-        wu = _minutes_near(text, r"warm[\s-]?up|WU|einlaufen|einrollen") or (15 * 60 if hard and total >= 40 * 60 else 0)
-        cd = _minutes_near(text, r"cool[\s-]?down|CD|auslaufen|ausrollen") or (10 * 60 if hard and total >= 40 * 60 else 0)
+        wu = _minutes_near(text, _WU) or (15 * 60 if hard and total >= 40 * 60 else 0)
+        cd = _minutes_near(text, _CD) or (10 * 60 if hard and total >= 40 * 60 else 0)
         if wu:
-            steps.append(_step("warmup", secs=wu))
+            steps.append(_step("warmup", secs=wu, target=wu_target))
         used = wu + cd
         if reps:
             n, val, unit = int(reps.group(1)), reps.group(2), reps.group(3)
@@ -178,7 +199,7 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None) -> dict[s
         else:
             steps.append(_step("interval", secs=max(total - used, 300), target=main_target, description=w.get("title")))
         if cd:
-            steps.append(_step("cooldown", secs=cd))
+            steps.append(_step("cooldown", secs=cd, target=cd_target))
     else:
         steps.append(_step("interval", secs=total, description=w.get("title")))
     _number(steps)
@@ -193,18 +214,82 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None) -> dict[s
     }
 
 
+# Second-session keywords for workouts that combine two sports in one entry ("Easy run + strength")
+SPORT_WORDS = {
+    "strength": r"strength|gym|core|weights|kraft|stabi|squats?|deadlifts?|lunges?|plank",
+    "mobility": r"mobility|stretch\w*|yoga|foam[\s-]?roll\w*",
+    "run": r"run\b|running|jog",
+    "bike": r"bike|ride|cycling",
+    "swim": r"swim\w*",
+}
+SECOND_INTENSITY = {"strength": "moderate", "mobility": "recovery"}
+
+
+def split_combined(w: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Move a second sport packed into one workout into `second`, with its own duration and structure."""
+    if not isinstance(w, dict) or w.get("second") or w.get("sport") not in SPORTS:
+        return w
+    title = str(w.get("title") or "")
+    m = re.search(r"\s(?:\+|&|and|plus|then|und)\s", title, re.I)
+    if not m:
+        return w
+    second_title = title[m.end():].strip()
+    sport2 = next((s for s, rx in SPORT_WORDS.items() if s != w["sport"] and re.search(rf"\b(?:{rx})", second_title, re.I)), None)
+    if not sport2:
+        return w
+    text = str(w.get("structure") or "")
+    cut = re.search(rf"(?:^|\n|[.;+]\s*|\bthen\b\s*|,\s+)(?=[^.;\n,]{{0,40}}?\b(?:{SPORT_WORDS[sport2]}))", text, re.I)
+    main_text, text2 = (text[:cut.start()], text[cut.end():]) if cut else (text, "")
+    main_text = main_text.strip(" ,;+\n")
+    text2 = re.sub(r"^(?:then|after(?:wards)?|followed by)\s*[:,]?\s*", "", text2.strip(" ,;+\n"), flags=re.I)
+    total = int(w.get("duration_min") or 0)
+    mins = re.search(rf"{_N}\s*(?:min|')", second_title) or re.search(rf"{_N}\s*(?:min|')", text2[:60])
+    dur2 = round(_num(mins.group(1))) if mins else min(25, max(15, round(total * 0.35)))
+    main_dur = total - dur2 if total - dur2 >= 15 else total
+    return {**w, "title": title[:m.start()].strip(), "duration_min": main_dur, "structure": main_text or text,
+            "second": {"sport": sport2, "title": second_title[:1].upper() + second_title[1:],
+                       "duration_min": dur2, "intensity": SECOND_INTENSITY.get(sport2, w.get("intensity") or "easy"),
+                       "structure": text2 or second_title}}
+
+
+def split_advice(advice: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Apply split_combined to every workout of a coach / chat result (in place)."""
+    if not isinstance(advice, dict):
+        return advice
+    for k in ("today", "today_alternative"):
+        if advice.get(k):
+            advice[k] = split_combined(advice[k])
+    for k in ("plan", "sessions"):
+        if isinstance(advice.get(k), list):
+            advice[k] = [split_combined(w) for w in advice[k]]
+    return advice
+
+
+def sessions(w: dict[str, Any]) -> list[dict[str, Any]]:
+    """One single-sport workout per planned session of the day."""
+    w = split_combined(w)
+    main = {k: v for k, v in w.items() if k != "second"}
+    second = w.get("second")
+    if not second or second.get("sport") not in SPORTS:
+        return [main]
+    return [main, {"purpose": "", **second, "date": w.get("date")}]
+
+
 def push(client: Any, w: dict[str, Any], hr: dict[str, Any] | None, today: date, previous_id: Any = None) -> dict[str, Any]:
-    """Create the workout in Garmin Connect and schedule it; replaces a previously sent version."""
-    payload = build_workout(w, hr)
-    if previous_id:
+    """Create the day's workout(s) in Garmin Connect and schedule them; replaces previously sent versions."""
+    payloads = [build_workout(s, hr) for s in sessions(w)]
+    for old in previous_id if isinstance(previous_id, list) else [previous_id] if previous_id else []:
         try:
-            client.delete_workout(previous_id)
+            client.delete_workout(old)
         except Exception:  # noqa: BLE001 - already deleted in Garmin Connect
             pass
-    created = client.upload_workout(payload)
-    workout_id = created.get("workoutId") if isinstance(created, dict) else None
-    if not workout_id:
-        raise RuntimeError(f"Garmin did not return a workout id: {str(created)[:200]}")
     day = max(str(w.get("date") or today.isoformat()), today.isoformat())
-    client.schedule_workout(workout_id, day)
-    return {"workout_id": workout_id, "date": day}
+    ids = []
+    for payload in payloads:
+        created = client.upload_workout(payload)
+        workout_id = created.get("workoutId") if isinstance(created, dict) else None
+        if not workout_id:
+            raise RuntimeError(f"Garmin did not return a workout id: {str(created)[:200]}")
+        client.schedule_workout(workout_id, day)
+        ids.append(workout_id)
+    return {"workout_id": ids[0], "workout_ids": ids, "date": day}

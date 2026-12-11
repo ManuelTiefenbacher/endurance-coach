@@ -186,7 +186,11 @@ def extract_activity(act: dict[str, Any]) -> dict[str, Any]:
     type_key = dig(act, "activityType", "typeKey", default="other")
     sport = classify_sport(type_key)
     distance_km = _round((act.get("distance") or 0) / 1000, 2)
-    duration_s = act.get("movingDuration") or act.get("duration") or 0
+    # Endurance: moving time. Strength & co: elapsed time - "moving" time drops the rests between sets.
+    if sport in ("run", "bike", "swim"):
+        duration_s = act.get("movingDuration") or act.get("duration") or 0
+    else:
+        duration_s = act.get("duration") or act.get("elapsedDuration") or act.get("movingDuration") or 0
     speed = act.get("averageSpeed")  # m/s
     pace = None
     if speed:
@@ -356,7 +360,7 @@ def _safe(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         return None
 
 
-ACTIVITY_SCHEMA = 2  # bump when extract_activity gains fields, to refetch history once
+ACTIVITY_SCHEMA = 3  # bump when extract_activity gains fields, to refetch history once
 
 
 def sync(client, store: dict[str, Any], days: int, today: date, pause: float = 0.3) -> None:

@@ -656,9 +656,14 @@ def _session_status(planned: dict[str, Any] | None, alt: dict[str, Any] | None, 
     for option in (planned, alt):
         if not option:
             continue
-        sports = PLAN_SPORT_MATCH.get(option.get("sport"), set())
-        mins = sum(a.get("duration_min") or 0 for a in acts if a.get("sport") in sports)
-        best = max(best, mins / max(option.get("duration_min") or want or 1, 1))
+        parts = [option, *([option["second"]] if isinstance(option.get("second"), dict) else [])]
+        done = want_all = 0.0
+        for part in parts:  # each session counts up to its planned duration
+            p_want = part.get("duration_min") or (want if part is option else 0) or 1
+            mins = sum(a.get("duration_min") or 0 for a in acts if a.get("sport") in PLAN_SPORT_MATCH.get(part.get("sport"), set()))
+            done += min(mins, p_want * 1.5)
+            want_all += p_want
+        best = max(best, done / max(want_all, 1))
     if best >= 0.8:
         return "hit", round(best, 2)
     if best >= 0.3 or (want and total / want >= 0.6):
@@ -690,7 +695,8 @@ def plan_adherence(coach_history: dict[str, Any], activities: Iterable[dict], to
             continue
         rows.append({
             "date": iso, "status": status, "ratio": ratio,
-            "planned": {k: planned.get(k) for k in ("sport", "title", "duration_min", "intensity", "structure")} if planned else None,
+            "planned": {k: planned.get(k) for k in ("sport", "title", "duration_min", "intensity", "structure", "second")
+                        if planned.get(k) is not None} if planned else None,
             "done": [{"sport": a.get("sport"), "name": a.get("name"), "duration_min": a.get("duration_min")} for a in acts],
         })
     if not rows:
@@ -825,6 +831,17 @@ def last_session(activities: list[dict[str, Any]], adherence: dict[str, Any] | N
     planned = (row or {}).get("planned")
     status = (row or {}).get("status")
     sport = act.get("sport")
+    second = (planned or {}).get("second")
+    if second and status not in ("rest", "extra"):
+        # two sessions planned (e.g. run + strength): judge this activity against the session of its sport
+        in_second = sport in PLAN_SPORT_MATCH.get(second.get("sport"), set()) and \
+            sport not in PLAN_SPORT_MATCH.get(planned.get("sport"), set())
+        part = second if in_second else {k: v for k, v in planned.items() if k != "second"}
+        planned = {**part, "date": act["date"]}
+        match = PLAN_SPORT_MATCH.get(part.get("sport"), set())
+        done_min = sum(a.get("duration_min") or 0 for a in recent if a["date"] == act["date"] and a.get("sport") in match)
+        if done_min:
+            status = "hit" if done_min >= 0.8 * (part.get("duration_min") or 1) else "partial"
     sz = (zones or {}).get(sport) or {}
     hr_zones = sz.get("hr") or []
     zone = _hr_zone(act.get("avg_hr"), hr_zones) if sport in ("run", "bike") else None

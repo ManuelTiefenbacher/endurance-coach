@@ -38,7 +38,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from . import ai, crypto, metrics
+from . import ai, crypto, garmin_workout, metrics
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
@@ -177,9 +177,10 @@ def send_to_garmin(store: dict[str, Any], today: date, sent: dict[str, Any], cli
     pushes = store.setdefault("garmin_push", {})
     entry: dict[str, Any] = {"id": str(sent.get("id") or "")[:40], "at": datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds"),
                              "title": workout.get("title"), "workout_id": None, "date": None, "error": None}
-    previous = (pushes.get(key) or {}).get("workout_id")
+    previous = (pushes.get(key) or {}).get("workout_ids") or (pushes.get(key) or {}).get("workout_id")
     try:
-        garmin_workout.build_workout(workout)  # validate before logging in
+        for s in garmin_workout.sessions(workout):  # validate before logging in
+            garmin_workout.build_workout(s)
         client = client_factory() if client_factory else garmin_client(user)
         entry.update(garmin_workout.push(client, workout, (store.get("summary") or {}).get("hr"), today, previous))
         if client_factory is None:
@@ -187,7 +188,9 @@ def send_to_garmin(store: dict[str, Any], today: date, sent: dict[str, Any], cli
     except Exception as exc:  # noqa: BLE001
         log.exception("Sending the workout to Garmin failed")
         entry["error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
-        entry["workout_id"] = previous
+        entry["workout_id"] = previous[0] if isinstance(previous, list) else previous
+        if isinstance(previous, list):
+            entry["workout_ids"] = previous
     pushes[key] = entry
     for old in sorted(pushes, key=lambda k: pushes[k].get("at") or "")[:-60]:
         pushes.pop(old)
@@ -238,7 +241,7 @@ def answer_chat(store: dict[str, Any], config: dict[str, Any], today: date, sent
         context["chat_history"] = [{"q": c.get("q"), "a": c.get("a")} for c in (store.get("chat") or [])[-8:] if c.get("a")]
         try:
             result = ai.ai_chat(context, question, config, provider)
-            entry.update(a=str(result.get("answer") or ""), sessions=result.get("sessions") or [], source=result.get("source"))
+            entry.update(a=str(result.get("answer") or ""), sessions=garmin_workout.split_advice(result).get("sessions") or [], source=result.get("source"))
         except Exception as exc:  # noqa: BLE001
             log.exception("AI chat failed")
             entry["error"] = ai.describe_error(exc)
@@ -383,7 +386,8 @@ def run_user(user: User, args: argparse.Namespace) -> int:
         return 0
 
     summary = metrics.build_summary(store, config, today)
-    result = run_coach(store, summary, config, today, use_ai=not args.no_ai)
+    result = garmin_workout.split_advice(run_coach(store, summary, config, today, use_ai=not args.no_ai))
+    garmin_workout.split_advice(store.get("coach"))
     result["generated_at"] = datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds")
 
     store["summary"] = summary
