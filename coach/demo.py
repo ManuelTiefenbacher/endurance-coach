@@ -69,6 +69,12 @@ def generate(days: int = 150, today: date | None = None, seed: int = 7) -> dict[
                 "pace": pace, "avg_hr": hr + rnd.randint(-5, 5), "max_hr": hr + 25,
                 "training_load": round(minutes * (hr - 100) / 25 * rnd.uniform(0.9, 1.1), 1),
                 "aerobic_te": round(rnd.uniform(2.5, 4.2), 1), "te_label": "AEROBIC_BASE",
+                "cadence": {"run": rnd.randint(168, 178), "bike": rnd.randint(80, 92)}.get(sport),
+                "gct_ms": rnd.randint(238, 256) if sport == "run" else None,
+                "gct_balance": round(rnd.uniform(49.3, 50.9), 1) if sport == "run" else None,
+                "stride_cm": rnd.randint(108, 118) if sport == "run" else None,
+                "vert_ratio": round(rnd.uniform(7.4, 8.4), 1) if sport == "run" else None,
+                "swolf": rnd.randint(38, 44) if sport == "swim" else None,
             }
             activities[act_id] = {k: v for k, v in activities[act_id].items() if v is not None}
     return {

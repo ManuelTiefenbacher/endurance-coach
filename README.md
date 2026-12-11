@@ -108,7 +108,10 @@ own password), so every user can start workflow runs, but nobody can decrypt ano
 - **Feedback on your last session** (top of Coach): an execution score (1-10) for the latest session from the
   last 2 days - planned vs done, heart-rate / pace / power zone vs the planned intensity, pacing evenness,
   training effect - with *Done well*, *To improve* and one takeaway. The script gives a short version, the AI a
-  detailed one that also covers how you recovered and the last day.
+  detailed one that also covers how you recovered and the last day. A *Technique* row compares the session's
+  cadence, ground contact time, vertical ratio/oscillation, stride length and left/right balance (run), cadence
+  (bike) or SWOLF (swim) with your comparable sessions of the last 90 days (runs at similar pace) and shows only
+  the top 1-2 positives and watch-outs. Running dynamics need a compatible watch or HRM/running pod.
 - **Coaching style**: demanding and challenging - sloppy execution is named plainly, good execution is praised
   specifically with numbers. Execution quality counts as much as volume.
 - **Patterns**: weekday averages (sleep values belong to the night *before* that weekday), stress by

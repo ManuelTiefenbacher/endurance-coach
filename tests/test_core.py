@@ -531,3 +531,21 @@ def test_adherence_keeps_plan_made_before_todays_session():
                            "today": {"sport": "run", "title": "Done: run", "duration_min": 40}}}
     acts = [{"date": "2026-12-10", "sport": "run", "duration_min": 40}]
     assert metrics.plan_adherence(hist, acts, today)["days"][-1]["status"] == "partial"
+
+def test_technique_compares_with_similar_pace_runs_and_flags_imbalance():
+    from coach import ai
+    hist = [{"id": f"r{i}", "date": f"2026-11-{10 + i}", "sport": "run", "pace": 5.0, "cadence": 170, "gct_ms": 250,
+             "vert_ratio": 8.0, "stride_cm": 115} for i in range(5)]
+    hist.append({"id": "fast", "date": "2026-11-20", "sport": "run", "pace": 3.9, "cadence": 190, "gct_ms": 200})
+    act = {"id": "now", "date": "2026-12-09", "sport": "run", "pace": 5.1, "cadence": 176, "gct_ms": 262,
+           "vert_ratio": 8.0, "gct_balance": 52.0}
+    t = metrics.technique(act, hist + [act])
+    assert t["basis"] == "runs at similar pace" and t["compared_with"] == 5
+    assert any(g.startswith("Cadence 176") for g in t["good"])
+    assert any("Ground contact time 262" in w for w in t["watch"]) and any("balance" in w for w in t["watch"])
+    assert not any("Vertical ratio" in x for x in t["good"] + t["watch"])  # unchanged -> not mentioned
+    ls = {"activity": {"date": "2026-12-09", "sport": "run", "distance_km": 10}, "rating": "unplanned",
+          "good": ["ok"], "improve": [], "technique": t}
+    fb = ai._fallback_feedback(ls, date(2026, 12, 10))
+    assert "Cadence 176" in fb["technique_good"] and "Ground contact" in fb["technique_watch"]
+    assert metrics.technique({"date": "2026-12-09", "sport": "strength"}, hist) is None

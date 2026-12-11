@@ -901,11 +901,81 @@ def last_session(activities: list[dict[str, Any]], adherence: dict[str, Any] | N
         rating = "strong" if score >= 9 else "good" if score >= 7 else "mixed"
     keep = ("date", "start", "sport", "name", "distance_km", "duration_min", "pace", "avg_hr", "max_hr", "avg_power",
             "norm_power", "cadence", "elev_gain_m", "training_load", "aerobic_te", "anaerobic_te", "te_label")
+    tech = technique(act, activities)
     return {"activity": {k: act[k] for k in keep if act.get(k) is not None},
             "planned": planned, "plan_status": status,
             "hr_zone": zone["zone"] if zone else None, "pace_zone": pz["zone"] if pz else None,
             "power_zone": wz["zone"] if wz else None, "execution_score": score, "rating": rating,
-            "good": good, "improve": improve, "is_today": act["date"] == today.isoformat()}
+            "good": good, "improve": improve, "technique": tech, "is_today": act["date"] == today.isoformat()}
+
+
+# (key, label, unit, higher_is_better, relative change that counts, absolute "watch" check)
+TECH_METRICS = {
+    "run": [("cadence", "Cadence", "steps/min", True, 0.02, lambda v: v < 160 and "below 160 steps/min - overstriding risk; aim for quicker, shorter steps"),
+            ("gct_ms", "Ground contact time", "ms", False, 0.03, lambda v: v > 300 and "above 300 ms - feet stay on the ground long; think 'hot ground'"),
+            ("vert_ratio", "Vertical ratio", "%", False, 0.04, lambda v: v > 10 and "above 10 % - much energy goes up instead of forward"),
+            ("vert_osc_cm", "Vertical oscillation", "cm", False, 0.05, None),
+            ("stride_cm", "Stride length", "cm", True, 0.03, None),
+            ("gct_balance", "Ground contact balance (left)", "%", None, 0.0, lambda v: abs(v - 50) > 1.5 and
+             f"{v} % left / {round(100 - v, 1)} % right - an imbalance above 1.5 % can point to fatigue, tightness or a niggle")],
+    "bike": [("cadence", "Cadence", "rpm", True, 0.04, lambda v: v < 75 and "below 75 rpm - grinding big gears tires the legs for the run")],
+    "swim": [("swolf", "SWOLF (strokes + seconds per length)", "", False, 0.04, None),
+             ("stroke_rate", "Stroke rate", "strokes/min", None, 0.0, None)],
+}
+
+TECH_TIPS = {
+    "cadence": "often fatigue or overstriding - think shorter, quicker steps.",
+    "gct_ms": "feet stay down longer, typical when legs tire - think quick, light feet.",
+    "vert_ratio": "more bounce per metre - run tall and push forward, not up.",
+    "vert_osc_cm": "more bounce - run tall and push forward, not up.",
+    "stride_cm": "usually tired legs - don't force longer strides, keep the cadence up.",
+    "swolf": "less efficient per length - focus on a long, relaxed catch.",
+}
+
+
+def technique(act: dict[str, Any], activities: list[dict[str, Any]], days: int = 90, limit: int = 2) -> dict[str, Any] | None:
+    """Technique highlights of one session versus comparable recent sessions: only the clear positives and watch-outs."""
+    sport = act.get("sport")
+    spec = TECH_METRICS.get(sport)
+    if not spec or not any(act.get(m[0]) for m in spec):
+        return None
+    since = (date.fromisoformat(act["date"]) - timedelta(days=days)).isoformat()
+    hist = [a for a in activities if a.get("sport") == sport and a is not act and a.get("id") != act.get("id")
+            and since <= (a.get("date") or "") <= act["date"]]
+    basis = "recent sessions"
+    if sport == "run" and act.get("pace"):  # cadence, contact time and stride depend on speed - compare at similar pace
+        near = [a for a in hist if a.get("pace") and abs(a["pace"] - act["pace"]) <= 0.4]
+        if len(near) >= 3:
+            hist, basis = near, "runs at similar pace"
+    good: list[tuple[float, str]] = []
+    watch: list[tuple[float, str]] = []
+    values = {}
+    for key, label, unit, higher, rel, check in spec:
+        v = act.get(key)
+        if not v:
+            continue
+        values[key] = v
+        flag = check(v) if check else None
+        if flag:
+            watch.append((9.0, f"{label} {flag}."))
+        base = sorted(a[key] for a in hist if a.get(key))
+        if higher is None or len(base) < 3:
+            continue
+        med = base[len(base) // 2]
+        diff = (v - med) / med
+        if abs(diff) < rel:
+            continue
+        better = (diff > 0) == higher
+        u = f" {unit}" if unit else ""
+        txt = f"{label} {v:g}{u} vs your usual {med:g}{u} ({'+' if diff > 0 else ''}{diff * 100:.0f} %)"
+        if better and not flag:
+            good.append((abs(diff) / rel, txt + "."))
+        elif not better:
+            watch.append((abs(diff) / rel, f"{txt} - {TECH_TIPS.get(key, 'keep an eye on it.')}"))
+    if not good and not watch:
+        return None if not values else {"good": [], "watch": [], "basis": basis, "compared_with": len(hist), "values": values}
+    pick = lambda xs: [t for _, t in sorted(xs, key=lambda x: -x[0])[:limit]]
+    return {"good": pick(good), "watch": pick(watch), "basis": basis, "compared_with": len(hist), "values": values}
 
 # ---------------------------------------------------------------- illness check
 

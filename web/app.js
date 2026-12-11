@@ -31,6 +31,8 @@ const GLOSSARY = {
     "https://www.garmin.com/en-US/garmin-technology/running-science/physiological-measurements/training-readiness/"],
   hrv: ["Heart rate variability: variation in time between heartbeats (overnight rMSSD, ms). Higher than your own baseline = well recovered; a sustained drop signals fatigue, illness or stress. Compare only with yourself.",
     "https://www.garmin.com/en-US/garmin-technology/health-science/hrv-status/"],
+  technique: ["Technique compares this session with your comparable sessions of the last 90 days (runs at similar pace when possible): cadence (steps/min), ground contact time (ms, lower = more elastic), vertical ratio (bounce vs stride, lower = more economical), stride length, left/right balance, bike cadence and swim SWOLF. Only clear positives and watch-outs are shown. Running dynamics need a compatible watch or HRM/running pod.",
+    "https://www.garmin.com/en-US/garmin-technology/running-science/running-dynamics/"],
   hrvScience: ["Heart rate variability: in-depth physiology, measurement methods and research.", "https://en.wikipedia.org/wiki/Heart_rate_variability"],
   rhr: ["Resting heart rate (bpm): lowest sustained HR during sleep/rest. Falls as aerobic fitness rises; +5 bpm above your baseline often means fatigue, illness, heat, alcohol or poor sleep.",
     "https://my.clevelandclinic.org/health/diagnostics/heart-rate"],
@@ -609,7 +611,7 @@ function renderFeedback(f) {
   if (!f) return;
   const [icon, label, col] = FEEDBACK_META[f.rating] || ["💬", f.rating || "", "var(--accent)"];
   el.style.setProperty("--fbc", col);
-  el.hidden = !(f.comment || f.well_done || f.to_improve);
+  el.hidden = !(f.comment || f.well_done || f.to_improve || f.technique_good || f.technique_watch);
   if (el.hidden) return;
   const sc = f.execution_score;
   const scCol = sc >= 8 ? "var(--green)" : sc >= 5 ? "var(--amber)" : "var(--red)";
@@ -620,6 +622,9 @@ function renderFeedback(f) {
     ${f.comment ? `<p class="fb-c">${esc(f.comment)}</p>` : ""}
     ${f.well_done ? `<div class="fb-l fb-good"><span>✓ Done well</span><p>${esc(f.well_done)}</p></div>` : ""}
     ${f.to_improve ? `<div class="fb-l fb-imp"><span>↗ To improve</span><p>${esc(f.to_improve)}</p></div>` : ""}
+    ${f.technique_good || f.technique_watch ? `<div class="fb-l fb-tech"><span>⚙ Technique ${info("technique")}</span><div>
+      ${f.technique_good ? `<p class="fb-tg">✓ ${esc(f.technique_good)}</p>` : ""}
+      ${f.technique_watch ? `<p class="fb-tw">⚠ ${esc(f.technique_watch)}</p>` : ""}</div></div>` : ""}
     ${f.takeaway ? `<div class="fb-t"><span class="muted">Takeaway ·</span> ${esc(f.takeaway)}</div>` : ""}`;
 }
 

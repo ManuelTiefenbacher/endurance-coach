@@ -501,6 +501,7 @@ canvas { max-width: 100%; }
 .fb-l > span { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding-top: 2px; }
 .fb-l p { margin: 0; }
 .fb-good > span { color: var(--green); } .fb-imp > span { color: var(--amber); }
+.fb-tech > span { color: var(--accent); } .fb-tech p { margin: 0 0 3px; } .fb-tw { color: var(--amber); }
 @media (max-width: 680px) { .fb-l { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 
 /* ======================================================================

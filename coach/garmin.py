@@ -220,10 +220,26 @@ def extract_activity(act: dict[str, Any]) -> dict[str, Any]:
             "cadence": _round(
                 act.get("averageRunningCadenceInStepsPerMinute") or act.get("averageBikingCadenceInRevPerMinute"), 0
             ),
+            "gct_ms": _round(_first(act, "avgGroundContactTime", "groundContactTime"), 0),
+            "gct_balance": _round(_first(act, "avgGroundContactBalance", "groundContactBalance"), 1),
+            "stride_cm": _round(_first(act, "avgStrideLength", "strideLength"), 0),
+            "vert_osc_cm": _round(_first(act, "avgVerticalOscillation", "verticalOscillation"), 1),
+            "vert_ratio": _round(_first(act, "avgVerticalRatio", "verticalRatio"), 1),
+            "swolf": _round(_first(act, "averageSwolf", "avgSwolf"), 0),
+            "stroke_rate": _round(act.get("averageSwimCadenceInStrokesPerMinute"), 0),
             "kcal": _round(act.get("calories"), 0),
             "vo2max": act.get("vO2MaxValue"),
         }
     )
+
+
+def _first(act: dict[str, Any], *keys: str) -> float | None:
+    """First positive number among `keys` (Garmin names running dynamics differently per endpoint)."""
+    for k in keys:
+        v = act.get(k)
+        if isinstance(v, (int, float)) and v > 0:
+            return v
+    return None
 
 
 def _find_number(obj: Any, *keys: str) -> float | None:
@@ -340,6 +356,9 @@ def _safe(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         return None
 
 
+ACTIVITY_SCHEMA = 2  # bump when extract_activity gains fields, to refetch history once
+
+
 def sync(client, store: dict[str, Any], days: int, today: date, pause: float = 0.3) -> None:
     """Fetch the last `days` days (inclusive of today) and merge into `store`."""
     start = today - timedelta(days=days - 1)
@@ -359,7 +378,12 @@ def sync(client, store: dict[str, Any], days: int, today: date, pause: float = 0
         log.info("daily %s: %d fields", day, len(rec))
         time.sleep(pause)
 
-    raw_acts = _safe(client.get_activities_by_date, start.isoformat(), today.isoformat()) or []
+    # Refetch older activities once when the stored ones predate new fields (e.g. running dynamics)
+    act_start = start if store.get("activity_schema", 0) >= ACTIVITY_SCHEMA else min(start, today - timedelta(days=120))
+    raw_acts = _safe(client.get_activities_by_date, act_start.isoformat(), today.isoformat())
+    if raw_acts is not None:
+        store["activity_schema"] = ACTIVITY_SCHEMA
+    raw_acts = raw_acts or []
     activities = store.setdefault("activities", {})
     for raw in raw_acts:
         act = extract_activity(raw)

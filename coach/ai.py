@@ -68,9 +68,14 @@ COACH_SCHEMA = {
                 "well_done": {"type": "string", "description": "What was executed well, specific with numbers; empty if nothing"},
                 "to_improve": {"type": "string", "description": "What was off versus plan, zones or pacing and why it matters; "
                                                                 "empty if nothing"},
+                "technique_good": {"type": "string", "description": "1-2 short technique positives versus my other "
+                                   "sessions (cadence, ground contact time, stride, vertical ratio, SWOLF); empty if none"},
+                "technique_watch": {"type": "string", "description": "1-2 short technique points to watch out for and "
+                                    "what to do; empty if none"},
                 "takeaway": {"type": "string", "description": "One concrete, demanding instruction for the next similar session or tomorrow"},
             },
-            "required": ["about", "rating", "execution_score", "well_done", "to_improve", "takeaway"],
+            "required": ["about", "rating", "execution_score", "well_done", "to_improve", "technique_good",
+                         "technique_watch", "takeaway"],
             "additionalProperties": False,
         },
         "form": {
@@ -220,7 +225,10 @@ last 2 weeks (plan_adherence, activities). Consistent, well-executed sessions be
 power zones, execution_score and the script's `good`/`improve` observations; averages can hide interval structure, \
 so use max heart rate and training effect too) or the last full day gives you something useful, talk to me like a \
 coach right after the session: execution_score, well_done, to_improve, how my body responded (sleep, Heart Rate \
-Variability (HRV), resting heart rate, body battery afterwards if available) and one takeaway. Mention the last day \
+Variability (HRV), resting heart rate, body battery afterwards if available) and one takeaway. \
+Technique: last_session.technique compares running dynamics / cadence / SWOLF with my comparable sessions \
+(`basis`). Fill technique_good and technique_watch from it - only what stands out, no full statistics, and \
+explain briefly why it matters (economy, fatigue, injury risk). Leave both empty if technique is null. Mention the last day \
 (sleep, stress, steps, eating/drinking) when it matters. Omit feedback only if there is truly nothing useful.
 - You are not a doctor: for chest pain, dizziness, persistent pain or illness symptoms, advise seeing a physician.
 - athlete_chat_last_7d: questions the athlete asked you in the chat and your answers. Respect constraints \
@@ -533,6 +541,8 @@ def _fallback_feedback(ls: dict[str, Any] | None, today: date) -> dict[str, Any]
     return {"about": f"{when}{dist} {act.get('sport') or 'session'} ({act.get('name') or ''})".replace(" ()", ""),
             "rating": ls["rating"], "execution_score": ls.get("execution_score") or 0,
             "well_done": " ".join(ls.get("good") or []), "to_improve": " ".join(ls.get("improve") or []),
+            "technique_good": " ".join((ls.get("technique") or {}).get("good") or []),
+            "technique_watch": " ".join((ls.get("technique") or {}).get("watch") or []),
             "takeaway": FEEDBACK_TAKEAWAY.get(ls["rating"], "")}
 
 
