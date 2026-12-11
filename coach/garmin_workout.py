@@ -1,7 +1,8 @@
 """Turn a coach workout (sport, intensity, duration, free-text structure) into a Garmin Connect workout.
 
 The structure text is parsed for warm-up/cool-down minutes, repeats ("5x4 min ... 2 min jog") and explicit
-targets (bpm, min/km, watts). Anything not found falls back to an HR band derived from the planned intensity.
+targets (bpm, min/km, watts). Every step gets a target from the athlete's zones: bike = power (FTP), run =
+heart rate for zones 1-3 and threshold pace for zones 4-5. Without zones: an HR band for the planned intensity.
 """
 
 from __future__ import annotations
@@ -142,7 +143,80 @@ def _explicit_target(sport: str, text: str, hard: bool) -> dict[str, Any] | None
     return None
 
 
-def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None) -> dict[str, Any]:
+# Bike: fraction of FTP per planned intensity / step type - every bike step gets a power target
+BIKE_FTP_BANDS = {
+    "recovery": (0.45, 0.55), "easy": (0.56, 0.75), "long": (0.56, 0.75), "moderate": (0.76, 0.85),
+    "race-pace": (0.75, 0.85), "tempo": (0.76, 0.90), "threshold": (0.91, 1.05), "vo2max": (1.06, 1.20),
+    "warmup": (0.50, 0.70), "cooldown": (0.40, 0.60), "recovery_step": (0.40, 0.55),
+}
+# Run: heart-rate zone (fraction of lactate threshold HR) for Z1-Z3 work, threshold pace for Z4/Z5
+RUN_ZONE = {"recovery": "Z1", "easy": "Z2", "long": "Z2", "moderate": "Z3", "tempo": "Z3", "race-pace": "Z3",
+            "threshold": "Z4", "vo2max": "Z5"}
+RUN_LTHR_BANDS = {"Z1": (0.75, 0.85), "Z2": (0.85, 0.90), "Z3": (0.90, 0.95),
+                  "warmup": (0.75, 0.90), "cooldown": (0.70, 0.85), "recovery_step": (0.70, 0.85)}
+RUN_PACE_BANDS = {"Z4": (0.99, 1.06), "Z5": (0.92, 0.99)}  # fraction of threshold pace (time per km)
+
+
+def _pace_secs(txt: Any) -> float | None:
+    parts = str(txt or "").split(":")
+    try:
+        return sum(int(p) * 60 ** i for i, p in enumerate(reversed(parts))) or None
+    except ValueError:
+        return None
+
+
+def _resolve_targets(sport: str, intensity: str, text: str, hr: dict[str, Any] | None,
+                     zones: dict[str, Any] | None) -> dict[str, dict[str, Any] | None]:
+    """Targets for warm-up, main set, recovery and cool-down: explicit values from each part's own text first,
+    then the athlete's zones (bike: power; run: HR for Z1-Z3, pace for Z4/Z5), else an HR-reserve band."""
+    wu_text, main_text, cd_text = _segments(text)
+    hard = intensity in HARD
+    out: dict[str, dict[str, Any] | None] = {"warmup": None, "main": None, "recovery": None, "cooldown": None}
+    zones = zones or {}
+    if sport == "bike" and (zones.get("bike") or {}).get("ftp"):
+        ftp = zones["bike"]["ftp"]
+        band = lambda k: _target("power", round(BIKE_FTP_BANDS[k][0] * ftp), round(BIKE_FTP_BANDS[k][1] * ftp))
+        watts = lambda t, pick_max: (_target("power", *(max(_watts(t)) if pick_max else _watts(t)[0])) if _watts(t) else None)
+        out["main"] = watts(main_text, hard) or band(intensity if intensity in BIKE_FTP_BANDS else "easy")
+        out["warmup"] = watts(wu_text, False) or band("warmup")
+        out["cooldown"] = watts(cd_text, False) or band("cooldown")
+        out["recovery"] = band("recovery_step")
+        return out
+    if sport == "run":
+        run = zones.get("run") or {}
+        lthr, tpace = run.get("lthr"), _pace_secs(run.get("threshold_pace"))
+        hr_band = (lambda k: _target("hr", round(RUN_LTHR_BANDS[k][0] * lthr), round(RUN_LTHR_BANDS[k][1] * lthr) - 1)) if lthr else None
+        hrs = lambda t, pick_max: (_target("hr", *(max(_hr_ranges(t), key=lambda r: r[1]) if pick_max else _hr_ranges(t)[0]))
+                                   if _hr_ranges(t) else None)
+        zone = RUN_ZONE.get(intensity, "Z2")
+        paces = _paces(main_text)
+        if paces:
+            slow, fast = max(paces, key=lambda p: p[1]) if hard else paces[0]
+            if tpace:  # zone of the written pace decides: Z4/Z5 -> pace target, Z1-Z3 -> heart rate
+                ratio = 2000 / (slow + fast) / tpace
+                zone = "Z5" if ratio < 0.99 else "Z4" if ratio < 1.06 else zone if zone in ("Z1", "Z2", "Z3") else "Z3"
+            if zone in RUN_PACE_BANDS:
+                out["main"] = _target("pace", slow, fast)
+        if not out["main"] and zone in RUN_PACE_BANDS and tpace:
+            lo, hi = RUN_PACE_BANDS[zone]
+            out["main"] = _target("pace", 1000 / (tpace * hi), 1000 / (tpace * lo))
+        if not out["main"]:
+            out["main"] = hrs(main_text, hard) or (hr_band(zone) if hr_band and zone in RUN_LTHR_BANDS else None)
+        out["warmup"] = hrs(wu_text, False) or (hr_band("warmup") if hr_band else None)
+        out["cooldown"] = hrs(cd_text, False) or (hr_band("cooldown") if hr_band else None)
+        out["recovery"] = hr_band("recovery_step") if hr_band else None
+    if sport in ("run", "bike"):
+        out["main"] = out["main"] or _explicit_target(sport, main_text, hard)
+        out["warmup"] = out["warmup"] or _explicit_target(sport, wu_text, False)
+        out["cooldown"] = out["cooldown"] or _explicit_target(sport, cd_text, False)
+        if not out["main"] and hr and hr.get("max") and hr.get("rest") and intensity in HRR_BANDS:
+            lo, hi = HRR_BANDS[intensity]
+            rest, mx = hr["rest"], hr["max"]
+            out["main"] = _target("hr", round(rest + lo * (mx - rest)), round(rest + hi * (mx - rest)))
+    return out
+
+
+def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None, zones: dict[str, Any] | None = None) -> dict[str, Any]:
     sport = w.get("sport")
     if sport not in SPORTS:
         raise ValueError(f"Sport '{sport}' cannot be sent to Garmin (supported: {', '.join(SPORTS)}).")
@@ -152,17 +226,8 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None) -> dict[s
     total = max(int(w.get("duration_min") or 30), 5) * 60
     text = str(w.get("structure") or "")
 
-    # Main-set target from the main-set text only (warm-up/cool-down values must not leak into it),
-    # else an HR band for the planned intensity. Warm-up and cool-down get their own explicit targets.
-    main_target = wu_target = cd_target = None
-    if sport in ("run", "bike"):
-        wu_text, main_text, cd_text = _segments(text)
-        main_target = _explicit_target(sport, main_text, intensity in HARD)
-        wu_target, cd_target = _explicit_target(sport, wu_text, False), _explicit_target(sport, cd_text, False)
-        if not main_target and hr and hr.get("max") and hr.get("rest") and intensity in HRR_BANDS:
-            lo, hi = HRR_BANDS[intensity]
-            rest, mx = hr["rest"], hr["max"]
-            main_target = _target("hr", round(rest + lo * (mx - rest)), round(rest + hi * (mx - rest)))
+    t = _resolve_targets(sport, intensity, text, hr, zones)
+    main_target, wu_target, cd_target = t["main"], t["warmup"], t["cooldown"]
 
     steps: list[dict[str, Any]] = []
     if sport in ("run", "bike", "swim"):
@@ -190,7 +255,7 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None) -> dict[s
                 "endCondition": {"conditionTypeId": 7, "conditionTypeKey": "iterations", "displayOrder": 7, "displayable": False},
                 "endConditionValue": n,
                 "smartRepeat": False,
-                "workoutSteps": [work, _step("recovery", secs=rec_s)],
+                "workoutSteps": [work, _step("recovery", secs=rec_s, target=t["recovery"])],
             }
             steps.append(group)
             work_time = work_s or (work_m or 1000) / (main_target["targetValueTwo"] if main_target and main_target["targetType"]["workoutTargetTypeId"] == 6 else 3.3)
@@ -275,9 +340,10 @@ def sessions(w: dict[str, Any]) -> list[dict[str, Any]]:
     return [main, {"purpose": "", **second, "date": w.get("date")}]
 
 
-def push(client: Any, w: dict[str, Any], hr: dict[str, Any] | None, today: date, previous_id: Any = None) -> dict[str, Any]:
+def push(client: Any, w: dict[str, Any], hr: dict[str, Any] | None, today: date, previous_id: Any = None,
+         zones: dict[str, Any] | None = None) -> dict[str, Any]:
     """Create the day's workout(s) in Garmin Connect and schedule them; replaces previously sent versions."""
-    payloads = [build_workout(s, hr) for s in sessions(w)]
+    payloads = [build_workout(s, hr, zones) for s in sessions(w)]
     for old in previous_id if isinstance(previous_id, list) else [previous_id] if previous_id else []:
         try:
             client.delete_workout(old)

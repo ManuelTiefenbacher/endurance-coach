@@ -604,3 +604,25 @@ def test_strength_duration_includes_set_rests_and_two_sessions_count_for_adheren
     assert adh["days"][-1]["status"] == "hit"
     ls = metrics.last_session(acts, adh, {}, today)
     assert ls["planned"]["sport"] == "strength" and any("37 of 40" in g for g in ls["good"])
+
+def test_garmin_targets_bike_power_everywhere_run_hr_low_zones_pace_high_zones():
+    from coach.garmin_workout import build_workout
+    zones = {"bike": {"ftp": 250}, "run": {"lthr": 170, "threshold_pace": "4:00"}}
+    flat = lambda w: [s for st in w["workoutSegments"][0]["workoutSteps"] for s in (st.get("workoutSteps") or [st])]
+    kinds = lambda w: [(s["stepType"]["stepTypeKey"], s["targetType"]["workoutTargetTypeKey"]) for s in flat(w)]
+    bike = build_workout({"sport": "bike", "intensity": "threshold", "duration_min": 75, "title": "FTP",
+                          "structure": "15 min warm-up at 120-135 bpm, 3x10 min at 235-250 W, 5 min easy spin, 10 min cool-down"}, None, zones)
+    assert all(k == "power.zone" for _, k in kinds(bike))
+    steps = flat(bike)
+    assert (steps[0]["targetValueOne"], steps[0]["targetValueTwo"]) == (125, 175) and steps[1]["targetValueOne"] == 235
+    easy = flat(build_workout({"sport": "bike", "intensity": "easy", "duration_min": 60, "title": "Spin", "structure": "Easy spin"}, None, zones))
+    assert (easy[0]["targetType"]["workoutTargetTypeKey"], easy[0]["targetValueOne"], easy[0]["targetValueTwo"]) == ("power.zone", 140, 188)
+    thr = build_workout({"sport": "run", "intensity": "threshold", "duration_min": 60, "title": "Threshold",
+                         "structure": "15 min warm-up, 4x8 min at 165-170 bpm, 2 min jog, 10 min cool-down"}, None, zones)
+    assert kinds(thr) == [("warmup", "heart.rate.zone"), ("interval", "pace.zone"), ("recovery", "heart.rate.zone"),
+                          ("cooldown", "heart.rate.zone")]
+    iv = flat(thr)[1]
+    assert round(1000 / iv["targetValueTwo"]) == 238 and round(1000 / iv["targetValueOne"]) == 254  # 3:58-4:14/km
+    mp = flat(build_workout({"sport": "run", "intensity": "race-pace", "duration_min": 70, "title": "MP",
+                             "structure": "15 min warm-up, 40 min at 4:30/km, 10 min cool-down"}, None, zones))
+    assert mp[1]["targetType"]["workoutTargetTypeKey"] == "heart.rate.zone" and (mp[1]["targetValueOne"], mp[1]["targetValueTwo"]) == (153, 161)

@@ -189,6 +189,9 @@ stress or high load is a sign of non-functional overreaching - mention it and re
 - Give concrete, executable workouts: warm-up, main set, cool-down with pace (min/km), HR (bpm) and/or power targets \
 taken from training_zones (heart-rate zones from the lactate threshold, threshold pace zones, power zones from FTP) \
 and goal paces; name the zone, e.g. "endurance zone 2 (138-146 bpm)". Respect availability, rest day and constraints.
+- Target types: bike - always power (watts, from FTP power zones) for every part incl. warm-up, recoveries and \
+cool-down; run - heart rate (bpm) for zones 1-3 (easy, long, tempo, race pace for long races) and pace (min/km) for \
+zones 4-5 (threshold, VO2max intervals). Garmin workouts are built the same way.
 - One workout = one sport. When a day has two sessions (e.g. easy run + strength), describe only the main session in \
 title / duration_min / structure and put the other one into `second` with its own sport, duration, intensity and \
 structure - they are sent to Garmin as two independent workouts. Bricks (bike directly into run) stay sport "brick".

@@ -172,6 +172,8 @@ own password), so every user can start workflow runs, but nobody can decrypt ano
   band for the planned intensity), and schedules it in the Garmin calendar (past dates → today). Sync
   your watch to get it. Sending again replaces the earlier version. Supported: run, bike, swim,
   strength, mobility. Main-set targets come only from the main set; warm-up / cool-down get their own.
+  Every step gets a target from your zones: **bike** always power (watts from FTP, incl. warm-up, recoveries,
+  cool-down and easy rides); **run** heart rate for zones 1-3 and threshold pace for zones 4-5.
 - **Two sessions per day** (e.g. easy run + strength) are planned as a main workout plus a *2nd session*
   and sent to Garmin as two independent workouts; combined entries like "Easy run + strength" are split
   automatically. Plan adherence counts both; the session feedback judges each activity against its own session.
