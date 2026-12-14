@@ -1349,7 +1349,7 @@ function openSettings() {
     const v = sec ? (st[sec] || {})[key] : st[key];
     if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? "";
   });
-  ["max_hr", "lthr_run", "ftp_bike"].forEach((k) => setFromData(k, ((st.athlete || {})[k] ?? null) === null));
+  ["max_hr", "resting_hr", "lthr_run", "ftp_bike"].forEach((k) => setFromData(k, ((st.athlete || {})[k] ?? null) === null));
   $("#set-days").innerHTML = `<span></span>${WEEKDAYS.map((d) => `<b title="${d}">${d.slice(0, 2)}</b>`).join("")}` +
     SET_DAYS.map(([k, label]) => `<span>${label}</span>${WEEKDAYS.map((d) =>
       `<label class="sd-c" title="${label} on ${d}"><input type="checkbox" data-k="${k}" value="${d}" ${(av[k] || []).includes(d) ? "checked" : ""} /><i></i></label>`).join("")}`).join("");
@@ -1428,6 +1428,15 @@ function renderChat(data) {
   $("#chat-count").textContent = entries.length ? String(entries.length) : "";
   log.scrollTop = log.scrollHeight;
 }
+
+// Mobile: while the chat or a dialog is open the page behind it must not scroll along.
+const MOBILE = window.matchMedia("(max-width: 680px)");
+function syncScrollLock() {
+  const lock = !!document.querySelector("dialog[open]") || (MOBILE.matches && !$("#chat").hidden);
+  document.documentElement.classList.toggle("scroll-lock", lock);
+}
+new MutationObserver(syncScrollLock).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open", "hidden"] });
+MOBILE.addEventListener("change", syncScrollLock);
 
 function openChat() {
   $("#chat").hidden = false;

@@ -195,7 +195,7 @@ own password), so every user can start workflow runs, but nobody can decrypt ano
   Garmin with cadence targets; unchecked: outdoor rides), events (name, date, sport, distance, goal time,
   priority A = main race with full taper, B = important race with short taper, C = training race without
   taper), main goals, injuries/constraints and athlete numbers (max/resting HR, LTHR, FTP, CSS, weight).
-  Max HR, LTHR and FTP have **Use from data**: the value from your Garmin data (and its source) is shown
+  Max HR, resting HR, LTHR and FTP have **Use from data**: the value from your Garmin data (and its source) is shown
   and used instead of a typed number.
   Saving encrypts the settings and starts a short run (no Garmin sync) that stores them and - with
   *Replan with AI now* - asks the AI for a new plan. The settings override `config/users/<login>.yaml`

@@ -696,4 +696,4 @@ def test_bike_indoor_setting_adds_cadence_and_data_values_ignore_typed_numbers()
              "thresholds": {"lthr_run": 171, "ftp_bike": 262}}
     v = metrics.values_from_data(store, {"max_hr": 200, "lthr_run": 180, "ftp_bike": 300}, date(2026, 12, 14))
     assert (v["max_hr"]["value"], v["lthr_run"]["value"], v["ftp_bike"]["value"]) == (193, 171, 262)
-    assert v["ftp_bike"]["source"] == "Garmin FTP"
+    assert v["ftp_bike"]["source"] == "Garmin FTP" and v["resting_hr"]["source"] == "default value"

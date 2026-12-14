@@ -795,10 +795,12 @@ def values_from_data(store: dict[str, Any], athlete: dict[str, Any], today: date
     max_hr = estimate_max_hr(None, acts, athlete.get("birth_year"), today)
     max_src = ("highest heart rate in your activities" if observed else
                "age formula (208 - 0.7 x age)" if athlete.get("birth_year") else "default value")
-    rest = estimate_resting_hr(athlete.get("resting_hr"), store.get("daily") or {}, today)
+    daily = store.get("daily") or {}
+    rest = estimate_resting_hr(None, daily, today)
+    rest_src = "Garmin resting heart rate, 28-day average" if _window(daily, today, 0, 28, "rhr") else "default value"
     z = training_zones({**athlete, "lthr_run": None, "ftp_bike": None}, store.get("thresholds") or {}, acts,
                        store.get("race_predictions") or {}, {"max": max_hr, "rest": rest}, today)
-    return {"max_hr": {"value": max_hr, "source": max_src},
+    return {"max_hr": {"value": max_hr, "source": max_src}, "resting_hr": {"value": rest, "source": rest_src},
             "lthr_run": {"value": z["run"]["lthr"], "source": z["run"]["lthr_source"]},
             "ftp_bike": {"value": z["bike"]["ftp"], "source": z["bike"]["ftp_source"]}}
 
