@@ -11,13 +11,13 @@ from datetime import date
 from typing import Any
 
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-DAY_LISTS = ("rest_days", "long_run_days", "long_ride_days", "swim_days", "gym_days", "indoor_bike_days")
+DAY_LISTS = ("rest_days", "long_run_days", "long_ride_days", "swim_days", "gym_days")
 # Old single-day YAML keys -> list keys
 LEGACY_DAY = {"rest_day": "rest_days", "long_run_day": "long_run_days", "long_ride_day": "long_ride_days"}
 ATHLETE_NUM = {"birth_year": (1920, 2020, int), "max_hr": (120, 230, int), "resting_hr": (25, 110, int),
                "lthr_run": (100, 220, int), "ftp_bike": (50, 600, int), "weight_kg": (30, 250, float)}
 AVAIL_NUM = {"weekly_hours": (0, 40, float), "strength_sessions_per_week": (0, 7, int)}
-AVAIL_BOOL = ("pool_access", "gym_access", "indoor_trainer")
+AVAIL_BOOL = ("pool_access", "gym_access", "bike_indoor")
 SPORTS = ("run", "bike", "swim", "triathlon")
 _TIME = re.compile(r"^\d{1,2}(:\d{2}){1,2}$")
 
@@ -108,6 +108,8 @@ def normalize_availability(av: dict[str, Any] | None) -> dict[str, Any]:
             av[new] = [single]
     for k in DAY_LISTS:
         av[k] = weekdays(av.get(k))
+    av.pop("indoor_bike_days", None)
+    av["bike_indoor"] = bool(av.get("bike_indoor"))
     av.setdefault("gym_access", (av.get("strength_sessions_per_week") or 0) > 0)
     return av
 

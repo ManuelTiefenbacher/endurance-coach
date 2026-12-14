@@ -191,8 +191,8 @@ taken from training_zones (heart-rate zones from the lactate threshold, threshol
 and goal paces; name the zone, e.g. "endurance zone 2 (138-146 bpm)". Respect availability and constraints.
 - availability is set by the athlete and is binding: rest_days are full rest (at most gentle mobility); long runs only \
 on long_run_days and long rides on long_ride_days; swims only on swim_days (none without pool_access); gym strength \
-only on gym_days when gym_access is true (otherwise bodyweight/band strength at home); indoor_bike_days are rides on \
-the indoor trainer. Keep the planned weekly total close to weekly_hours (season_plan down weeks may go lower). \
+only on gym_days when gym_access is true (otherwise bodyweight/band strength at home). bike_indoor true: every ride is \
+an indoor trainer workout; false: rides are outdoors (no trainer wording, no ERG, routes/terrain allowed). Keep the planned weekly total close to weekly_hours (season_plan down weeks may go lower). \
 main_goals are the athlete's own priorities - weigh them when planning and in race_outlook.
 - Indoor trainer rides: start the title with "Indoor" and give a cadence (rpm) for every part (warm-up, intervals, \
 recoveries, cool-down), e.g. "5 min 150-170 W at 90-95 rpm"; low-cadence strength work 60-70 rpm.
@@ -617,12 +617,13 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
         focus = {"title": "Recover from today's session", "why": "Today's training is done; adaptation happens during recovery.",
                  "actions": ["Eat a meal with carbs and protein", "Drink enough", "Go to bed on time"]}
     patterns = (summary.get("patterns") or {}).get("findings") or []
+    indoor = "Indoor " if (summary.get("availability") or {}).get("bike_indoor") else ""
     if today_w["sport"] == "run":
-        alt = _rest_or("bike", "Endurance ride (instead of the run)", round(today_w["duration_min"] * 1.4), today_w["intensity"],
+        alt = _rest_or("bike", f"{indoor}Endurance ride (instead of the run)".capitalize(), round(today_w["duration_min"] * 1.4), today_w["intensity"],
                        f"{round(today_w['duration_min'] * 1.4)} min steady spin at heart rate {z2}, cadence 85-95.",
                        "Same aerobic stimulus without running impact.", today)
     elif today_w["sport"] == "rest":
-        alt = _rest_or("bike", "Recovery spin", 30, "recovery", "30 min very easy spin, heart rate below zone 2.", "Promote blood flow if you feel like moving.", today)
+        alt = _rest_or("bike", f"{indoor}Recovery spin".capitalize(), 30, "recovery", "30 min very easy spin, heart rate below zone 2.", "Promote blood flow if you feel like moving.", today)
     else:
         alt = _rest_or("run", "Easy run (instead of the ride)", max(30, round(today_w["duration_min"] * 0.7)), "easy",
                        f"{max(30, round(today_w['duration_min'] * 0.7))} min easy at heart rate {z2}.", "Aerobic stimulus in less time.", today)

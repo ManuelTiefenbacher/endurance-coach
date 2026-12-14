@@ -382,9 +382,10 @@ def sessions(w: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def push(client: Any, w: dict[str, Any], hr: dict[str, Any] | None, today: date, previous_id: Any = None,
-         zones: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Create the day's workout(s) in Garmin Connect and schedule them; replaces previously sent versions."""
-    payloads = [build_workout(s, hr, zones) for s in sessions(w)]
+         zones: dict[str, Any] | None = None, indoor: bool = False) -> dict[str, Any]:
+    """Create the day's workout(s) in Garmin Connect and schedule them; replaces previously sent versions.
+    indoor: the athlete rides on the indoor trainer (settings) - every bike workout gets cadence targets."""
+    payloads = [build_workout({**s, "indoor": s.get("indoor") or indoor}, hr, zones) for s in sessions(w)]
     for old in previous_id if isinstance(previous_id, list) else [previous_id] if previous_id else []:
         try:
             client.delete_workout(old)

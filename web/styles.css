@@ -631,3 +631,12 @@ dialog.set-modal { max-width: 880px; height: auto; max-height: 92vh; overflow: h
   .set-days { grid-template-columns: 70px repeat(7, 1fr); }
   #set-open { padding: 6px 8px; }
 }
+
+.set-fd { flex: none; padding: 5px 8px; font-size: .72rem; font-weight: 700; background: var(--panel-2); color: var(--muted);
+  border: 1px solid var(--line); border-radius: var(--r); white-space: nowrap; cursor: pointer; }
+.set-fd:hover { border-color: var(--accent); color: var(--text); }
+.set-fd.on { background: rgba(76, 194, 255, .15); border-color: var(--accent); color: var(--accent); }
+.set-form input:disabled { opacity: .75; cursor: not-allowed; }
+.set-src { font-size: .7rem; color: var(--accent); min-height: 0; }
+.set-src:empty { display: none; }
+.set-hint { margin-top: 6px !important; }

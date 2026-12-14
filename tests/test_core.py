@@ -675,3 +675,25 @@ def test_script_advice_respects_scheduled_rest_day():
     advice = ai.fallback_coach(summary, date(2026, 12, 11), "disabled")  # a Friday
     assert advice["today"]["sport"] == "rest" and "rest day" in advice["today_focus"]["title"].lower()
     assert ai.fallback_coach(summary, date(2026, 12, 10), "disabled")["today"]["sport"] == "run"
+
+
+def test_bike_indoor_setting_adds_cadence_and_data_values_ignore_typed_numbers():
+    from coach import garmin_workout, settings
+
+    class Client:
+        def __init__(self): self.payloads = []
+        def upload_workout(self, p): self.payloads.append(p); return {"workoutId": len(self.payloads)}
+        def schedule_workout(self, *a): return {}
+        def delete_workout(self, *a): pass
+
+    ride = {"sport": "bike", "title": "Endurance ride", "intensity": "easy", "duration_min": 60, "structure": "60 min steady", "date": "2026-12-14"}
+    c = Client()
+    garmin_workout.push(c, ride, None, date(2026, 12, 14), zones={"bike": {"ftp": 250}}, indoor=True)
+    step = c.payloads[0]["workoutSegments"][0]["workoutSteps"][0]
+    assert (step["secondaryTargetValueOne"], step["secondaryTargetValueTwo"]) == (85, 95)
+    assert settings.effective_config({"availability": {"indoor_trainer": True}}, None)["availability"]["bike_indoor"] is False
+    store = {"activities": {"1": {"start": "2026-12-01", "date": "2026-12-01", "sport": "run", "max_hr": 193}},
+             "thresholds": {"lthr_run": 171, "ftp_bike": 262}}
+    v = metrics.values_from_data(store, {"max_hr": 200, "lthr_run": 180, "ftp_bike": 300}, date(2026, 12, 14))
+    assert (v["max_hr"]["value"], v["lthr_run"]["value"], v["ftp_bike"]["value"]) == (193, 171, 262)
+    assert v["ftp_bike"]["source"] == "Garmin FTP"

@@ -788,6 +788,21 @@ def training_zones(athlete: dict[str, Any], thresholds: dict[str, Any], activiti
     }
 
 
+def values_from_data(store: dict[str, Any], athlete: dict[str, Any], today: date) -> dict[str, Any]:
+    """Max HR, lactate threshold HR and FTP from Garmin data only (ignoring the values typed into the settings)."""
+    acts = sorted((store.get("activities") or {}).values(), key=lambda a: a.get("start", ""))
+    observed = [a["max_hr"] for a in acts if a.get("max_hr")]
+    max_hr = estimate_max_hr(None, acts, athlete.get("birth_year"), today)
+    max_src = ("highest heart rate in your activities" if observed else
+               "age formula (208 - 0.7 x age)" if athlete.get("birth_year") else "default value")
+    rest = estimate_resting_hr(athlete.get("resting_hr"), store.get("daily") or {}, today)
+    z = training_zones({**athlete, "lthr_run": None, "ftp_bike": None}, store.get("thresholds") or {}, acts,
+                       store.get("race_predictions") or {}, {"max": max_hr, "rest": rest}, today)
+    return {"max_hr": {"value": max_hr, "source": max_src},
+            "lthr_run": {"value": z["run"]["lthr"], "source": z["run"]["lthr_source"]},
+            "ftp_bike": {"value": z["bike"]["ftp"], "source": z["bike"]["ftp_source"]}}
+
+
 # ---------------------------------------------------------------- last session review
 
 EASY_INTENSITIES = {"rest", "recovery", "easy", "long"}

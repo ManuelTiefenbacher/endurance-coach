@@ -1309,7 +1309,21 @@ $("#ai-warn").addEventListener("click", async (e) => {
 // ------------------------------------------------------------------ settings
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const SET_DAYS = [["rest_days", "Rest"], ["long_run_days", "Long run"], ["long_ride_days", "Long ride"],
-  ["swim_days", "Swim"], ["gym_days", "Gym"], ["indoor_bike_days", "Indoor bike"]];
+  ["swim_days", "Swim"], ["gym_days", "Gym"]];
+
+function setFromData(key, on) {
+  const input = $(`#set-form [name="athlete.${key}"]`);
+  const btn = $(`#set-form .set-fd[data-for="${key}"]`);
+  const d = (((session.data || {}).config || {}).from_data || {})[key] || {};
+  input.dataset.fd = on ? "1" : "";
+  input.disabled = on;
+  btn.classList.toggle("on", on);
+  btn.textContent = on ? "✓ From data" : "Use from data";
+  btn.title = on ? "Click to enter your own value" : "Use the value from your Garmin data";
+  if (on) input.value = d.value ?? "";
+  else if (!input.value && d.value) input.value = d.value;
+  input.closest("label").querySelector(".set-src").textContent = on ? (d.value ? `from data: ${d.source}` : "no value in your data yet") : "";
+}
 const setKey = (name) => (name.includes(".") ? name.split(".") : [null, name]);
 
 function addEventRow(ev = {}) {
@@ -1335,6 +1349,7 @@ function openSettings() {
     const v = sec ? (st[sec] || {})[key] : st[key];
     if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? "";
   });
+  ["max_hr", "lthr_run", "ftp_bike"].forEach((k) => setFromData(k, ((st.athlete || {})[k] ?? null) === null));
   $("#set-days").innerHTML = `<span></span>${WEEKDAYS.map((d) => `<b title="${d}">${d.slice(0, 2)}</b>`).join("")}` +
     SET_DAYS.map(([k, label]) => `<span>${label}</span>${WEEKDAYS.map((d) =>
       `<label class="sd-c" title="${label} on ${d}"><input type="checkbox" data-k="${k}" value="${d}" ${(av[k] || []).includes(d) ? "checked" : ""} /><i></i></label>`).join("")}`).join("");
@@ -1352,7 +1367,7 @@ function collectSettings() {
   const out = { athlete: {}, availability: {}, coach: {} };
   f.querySelectorAll("[name]").forEach((el) => {
     const [sec, key] = setKey(el.name);
-    const v = el.type === "checkbox" ? el.checked : el.value.trim() || null;
+    const v = el.type === "checkbox" ? el.checked : el.dataset.fd === "1" ? null : el.value.trim() || null;
     if (sec) out[sec][key] = v; else out[key] = v;
   });
   SET_DAYS.forEach(([k]) => { out.availability[k] = [...f.querySelectorAll(`#set-days input[data-k="${k}"]:checked`)].map((x) => x.value); });
@@ -1361,6 +1376,12 @@ function collectSettings() {
 }
 
 $("#set-open").addEventListener("click", openSettings);
+$("#set-form").addEventListener("click", (e) => {
+  const b = e.target.closest(".set-fd");
+  if (!b) return;
+  e.preventDefault();
+  setFromData(b.dataset.for, !b.classList.contains("on"));
+});
 $("#set-ev-add").addEventListener("click", () => { addEventRow(); $("#set-events").lastElementChild.querySelector("input").focus(); });
 $("#set-events").addEventListener("click", (e) => { if (e.target.closest(".set-ev-x")) e.target.closest(".set-ev").remove(); });
 $("#set-form").addEventListener("submit", async (e) => {

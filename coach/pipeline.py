@@ -184,7 +184,8 @@ def send_to_garmin(store: dict[str, Any], today: date, sent: dict[str, Any], cli
             garmin_workout.build_workout(s)
         client = client_factory() if client_factory else garmin_client(user)
         summary = store.get("summary") or {}
-        entry.update(garmin_workout.push(client, workout, summary.get("hr"), today, previous, zones=summary.get("zones")))
+        entry.update(garmin_workout.push(client, workout, summary.get("hr"), today, previous, zones=summary.get("zones"),
+                                         indoor=bool((summary.get("availability") or {}).get("bike_indoor"))))
         if client_factory is None:
             save_garmin_tokens(client, user)
     except Exception as exc:  # noqa: BLE001
@@ -421,7 +422,8 @@ def run_user(user: User, args: argparse.Namespace) -> int:
             store.pop("ai_failure", None)
     record_outlook(store)
     store["config"] = {"events": summary["events"], "athlete_name": config.get("athlete", {}).get("name"), "user": user.id,
-                       "settings": settings_mod.editable(config), "settings_saved_at": store.get("settings_saved_at")}
+                       "settings": settings_mod.editable(config), "settings_saved_at": store.get("settings_saved_at"),
+                       "from_data": metrics.values_from_data(store, config.get("athlete") or {}, today)}
     store["updated_at"] = result["generated_at"]
     prune(store, today)
 
