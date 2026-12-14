@@ -414,6 +414,11 @@ async function trackRun(job) {
       return;
     }
     const c = data.coach || {};
+    if (job.kind === "settings") {
+      if (job.ai && c.source === "fallback") show(100, `⚠ Settings saved, but the AI coach failed: ${esc(c.ai_error || "unknown error")} Press “Generate AI” later.`, "err");
+      else { show(100, job.ai ? "✓ Settings saved – the coach replanned with them" : "✓ Settings saved – the plan uses them from the next AI update", "ok"); setTimeout(() => { $("#feel-progress").hidden = true; }, 8000); }
+      return;
+    }
     if (c.source === "fallback") {
       show(100, `⚠ Data updated, but the AI coach failed: ${esc(c.ai_error || c.headline || "unknown error")} The advice shown is rule-based.`, "err");
     } else {
@@ -1137,7 +1142,7 @@ function openZoom(id) {
 
 function setupDialogs() {
   document.querySelectorAll("dialog.modal").forEach((d) => {
-    d.addEventListener("click", (e) => { if (e.target === d || e.target.closest(".modal-x")) d.close(); });
+    d.addEventListener("click", (e) => { if ((e.target === d && !d.classList.contains("set-modal")) || e.target.closest(".modal-x")) d.close(); });
     d.addEventListener("close", () => d.querySelectorAll("canvas").forEach((c) => { charts[c.id]?.destroy(); delete charts[c.id]; }));
   });
   document.querySelectorAll(".cmp-open").forEach((b) => b.addEventListener("click", openCompare));
@@ -1299,6 +1304,76 @@ $("#ai-warn").addEventListener("click", async (e) => {
   setBusy(true);
   progress(2, "Asking the AI coach…", "", "feel");
   try { runJob(await startRun({}, { kind: "feel" })); } catch (ex) { feelError(ex, { kind: "feel" }); }
+});
+
+// ------------------------------------------------------------------ settings
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const SET_DAYS = [["rest_days", "Rest"], ["long_run_days", "Long run"], ["long_ride_days", "Long ride"],
+  ["swim_days", "Swim"], ["gym_days", "Gym"], ["indoor_bike_days", "Indoor bike"]];
+const setKey = (name) => (name.includes(".") ? name.split(".") : [null, name]);
+
+function addEventRow(ev = {}) {
+  const row = document.createElement("div");
+  row.className = "set-ev";
+  const opts = (list, cur) => list.map((x) => `<option ${cur === x ? "selected" : ""}>${x}</option>`).join("");
+  row.innerHTML = `<input data-f="name" placeholder="Event name" maxlength="80" required value="${esc(ev.name || "")}" />
+    <input data-f="date" type="date" required value="${esc(ev.date || "")}" />
+    <select data-f="sport" title="Sport">${opts(["run", "bike", "swim", "triathlon"], ev.sport || "run")}</select>
+    <input data-f="distance" placeholder="Distance (marathon, 70.3…)" maxlength="20" value="${esc(ev.distance || "")}" />
+    <input data-f="goal_time" placeholder="Goal h:mm:ss" pattern="\\d{1,2}(:\\d{2}){1,2}" value="${esc(ev.goal_time || "")}" />
+    <select data-f="priority" title="Priority: A = main race, B = important, C = training race">${opts(["A", "B", "C"], ev.priority || "B")}</select>
+    <button type="button" class="btn ghost set-ev-x" title="Remove event">✕</button>`;
+  $("#set-events").appendChild(row);
+}
+
+function openSettings() {
+  const cfg = (session.data || {}).config || {};
+  const st = cfg.settings || {};
+  const av = st.availability || {};
+  $("#set-form").querySelectorAll("[name]").forEach((el) => {
+    const [sec, key] = setKey(el.name);
+    const v = sec ? (st[sec] || {})[key] : st[key];
+    if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? "";
+  });
+  $("#set-days").innerHTML = `<span></span>${WEEKDAYS.map((d) => `<b title="${d}">${d.slice(0, 2)}</b>`).join("")}` +
+    SET_DAYS.map(([k, label]) => `<span>${label}</span>${WEEKDAYS.map((d) =>
+      `<label class="sd-c" title="${label} on ${d}"><input type="checkbox" data-k="${k}" value="${d}" ${(av[k] || []).includes(d) ? "checked" : ""} /><i></i></label>`).join("")}`).join("");
+  $("#set-events").innerHTML = "";
+  (st.events || []).forEach((ev) => addEventRow(ev));
+  $("#set-saved").textContent = cfg.settings_saved_at ? `last saved ${new Date(cfg.settings_saved_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "defaults from the config file";
+  const busy = $("#feel-send").disabled;
+  $("#set-save").disabled = !dispatchOk() || busy;
+  $("#set-msg").textContent = !dispatchOk() ? "Saving needs the DISPATCH_TOKEN secret (see README)." : busy ? "Wait until the running update has finished." : "";
+  $("#settings").showModal();
+}
+
+function collectSettings() {
+  const f = $("#set-form");
+  const out = { athlete: {}, availability: {}, coach: {} };
+  f.querySelectorAll("[name]").forEach((el) => {
+    const [sec, key] = setKey(el.name);
+    const v = el.type === "checkbox" ? el.checked : el.value.trim() || null;
+    if (sec) out[sec][key] = v; else out[key] = v;
+  });
+  SET_DAYS.forEach(([k]) => { out.availability[k] = [...f.querySelectorAll(`#set-days input[data-k="${k}"]:checked`)].map((x) => x.value); });
+  out.events = [...f.querySelectorAll(".set-ev")].map((r) => Object.fromEntries([...r.querySelectorAll("[data-f]")].map((x) => [x.dataset.f, x.value.trim() || null])));
+  return out;
+}
+
+$("#set-open").addEventListener("click", openSettings);
+$("#set-ev-add").addEventListener("click", () => { addEventRow(); $("#set-events").lastElementChild.querySelector("input").focus(); });
+$("#set-events").addEventListener("click", (e) => { if (e.target.closest(".set-ev-x")) e.target.closest(".set-ev").remove(); });
+$("#set-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!dispatchOk() || $("#feel-send").disabled) return;
+  const ai = $("#set-ai").checked;
+  $("#settings").close();
+  setBusy(true);
+  progress(2, "Saving your settings…", "", "feel");
+  try {
+    const settings_enc = JSON.stringify(await encrypt(collectSettings(), session.password));
+    runJob(await startRun({ settings_enc, ...(ai ? {} : { no_ai: "true" }) }, { kind: "settings", ai }));
+  } catch (ex) { feelError(ex, { kind: "settings" }); }
 });
 
 const CHAT_CHIPS = ["I cannot train today – what should I focus on?", "I want to do a long run today instead of the planned workout.",

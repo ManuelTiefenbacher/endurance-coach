@@ -174,6 +174,9 @@ own password), so every user can start workflow runs, but nobody can decrypt ano
   strength, mobility. Main-set targets come only from the main set; warm-up / cool-down get their own.
   Every step gets a target from your zones: **bike** always power (watts from FTP, incl. warm-up, recoveries,
   cool-down and easy rides); **run** heart rate for zones 1-3 and threshold pace for zones 4-5.
+  **Indoor rides** (title/description mentions indoor, trainer, Zwift, turbo, Rollen or ERG) also get a
+  cadence target on every step: 85-95 rpm (warm-up, recoveries, cool-down, endurance/tempo/threshold),
+  95-105 rpm for VO2max, 60-70 rpm for low-cadence/torque work; rpm written in the text always wins.
 - **Two sessions per day** (e.g. easy run + strength) are planned as a main workout plus a *2nd session*
   and sent to Garmin as two independent workouts; combined entries like "Easy run + strength" are split
   automatically. Plan adherence counts both; the session feedback judges each activity against its own session.
@@ -186,7 +189,13 @@ own password), so every user can start workflow runs, but nobody can decrypt ano
   sync, ~2–4 min) using your current data and today's plan, often with concrete replacement sessions.
   The official plan and priorities are not changed; the conversation is stored (last 100) and the AI
   takes the last 7 days of it into account in the next daily update.
-- Edit `config/users/<login>.yaml` for max HR, LTHR, FTP, CSS, weekly hours, rest day, injuries, and events.
+- **⚙ Settings** (header): all personal training information in one form - target training time per week,
+  plan length, strength sessions per week, a weekly schedule (rest, long-run, long-ride, swim, gym and
+  indoor-bike days), pool / gym / indoor-trainer availability, events (name, date, sport, distance, goal time,
+  priority), main goals, injuries/constraints and athlete numbers (max/resting HR, LTHR, FTP, CSS, weight).
+  Saving encrypts the settings and starts a short run (no Garmin sync) that stores them and - with
+  *Replan with AI now* - asks the AI for a new plan. The settings override `config/users/<login>.yaml`
+  key by key (the YAML stays the default); rest days are binding for the AI and the rule-based advice.
   The more you fill in, the more precise the workout targets.
 
 ## Local development

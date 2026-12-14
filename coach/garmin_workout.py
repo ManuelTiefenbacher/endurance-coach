@@ -91,7 +91,7 @@ def _target(kind: str, lo: float, hi: float) -> dict[str, Any]:
 
 
 def _step(kind: str, *, secs: float | None = None, meters: float | None = None, target: dict | None = None,
-          description: str | None = None) -> dict[str, Any]:
+          description: str | None = None, secondary: dict | None = None) -> dict[str, Any]:
     sid, order = _STEP_TYPES[kind]
     step: dict[str, Any] = {
         "type": "ExecutableStepDTO",
@@ -103,6 +103,8 @@ def _step(kind: str, *, secs: float | None = None, meters: float | None = None, 
     }
     if target:
         step.update(target)
+    if secondary:
+        step.update(secondary)
     if description:
         step["description"] = description[:100]
     return step
@@ -216,6 +218,43 @@ def _resolve_targets(sport: str, intensity: str, text: str, hr: dict[str, Any] |
     return out
 
 
+# Indoor bike: cadence (rpm) as a secondary target on every step
+INDOOR_RE = re.compile(r"\bindoor|\btrainer|zwift|\bturbo|\brollen|\bergo\b", re.I)
+LOW_CADENCE_RE = re.compile(r"low[\s-]?cadence|torque|big[\s-]?gear|strength[\s-]?endurance|kraftausdauer|\bK3\b", re.I)
+CADENCE_BANDS = {"default": (85, 95), "warmup": (85, 95), "cooldown": (85, 95), "recovery_step": (85, 95),
+                 "vo2max": (95, 105), "low": (60, 70)}
+
+
+def _rpm(text: str) -> list[tuple[int, int]]:
+    return [(int(a), int(b)) for a, b in re.findall(r"(\d{2,3})\s*[-–]\s*(\d{2,3})\s*(?:rpm|U/min)", text, re.I)
+            if 40 <= int(a) < int(b) <= 140]
+
+
+def _cadence(lo: int, hi: int) -> dict[str, Any]:
+    return {"secondaryTargetType": {"workoutTargetTypeId": 3, "workoutTargetTypeKey": "cadence", "displayOrder": 3},
+            "secondaryTargetValueOne": lo, "secondaryTargetValueTwo": hi}
+
+
+def is_indoor(w: dict[str, Any]) -> bool:
+    return w.get("sport") == "bike" and bool(w.get("indoor") or INDOOR_RE.search(f"{w.get('title') or ''} {w.get('structure') or ''}"))
+
+
+def _cadence_targets(w: dict[str, Any], intensity: str, text: str) -> dict[str, dict[str, Any] | None]:
+    """Cadence per step: rpm written in that part of the text, else (indoor rides only) a band per intensity."""
+    if w.get("sport") != "bike":
+        return {}
+    wu_text, main_text, cd_text = _segments(text)
+    indoor = is_indoor(w)
+    main_key = "low" if LOW_CADENCE_RE.search(main_text) else intensity if intensity in CADENCE_BANDS else "default"
+
+    def pick(seg: str, key: str) -> dict[str, Any] | None:
+        rpm = _rpm(seg)
+        return _cadence(*rpm[0]) if rpm else _cadence(*CADENCE_BANDS[key]) if indoor else None
+
+    return {"warmup": pick(wu_text, "warmup"), "main": pick(main_text, main_key), "cooldown": pick(cd_text, "cooldown"),
+            "recovery": _cadence(*CADENCE_BANDS["recovery_step"]) if indoor else None}
+
+
 def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None, zones: dict[str, Any] | None = None) -> dict[str, Any]:
     sport = w.get("sport")
     if sport not in SPORTS:
@@ -228,6 +267,7 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None, zones: di
 
     t = _resolve_targets(sport, intensity, text, hr, zones)
     main_target, wu_target, cd_target = t["main"], t["warmup"], t["cooldown"]
+    rpm = _cadence_targets(w, intensity, text)
 
     steps: list[dict[str, Any]] = []
     if sport in ("run", "bike", "swim"):
@@ -236,7 +276,7 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None, zones: di
         wu = _minutes_near(text, _WU) or (15 * 60 if hard and total >= 40 * 60 else 0)
         cd = _minutes_near(text, _CD) or (10 * 60 if hard and total >= 40 * 60 else 0)
         if wu:
-            steps.append(_step("warmup", secs=wu, target=wu_target))
+            steps.append(_step("warmup", secs=wu, target=wu_target, secondary=rpm.get("warmup")))
         used = wu + cd
         if reps:
             n, val, unit = int(reps.group(1)), reps.group(2), reps.group(3)
@@ -247,7 +287,7 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None, zones: di
             rec = re.search(rf"{_N}\s*(min|mins|'|sec|secs|s)\b[^,;\n]{{0,25}}?(?:jog|easy|recover|rest|float|spin|pause|RI)", after, re.I) or \
                 re.search(rf"(?:jog|easy|recovery|rest|float|spin|pause|RI)\w*\s*[:\-–]?\s*{_N}\s*(min|mins|'|sec|secs|s)\b", after, re.I)
             rec_s = _secs(rec.group(1), rec.group(2)) if rec else min(120, (work_s or 240) / 2)
-            work = _step("interval", secs=work_s, meters=work_m, target=main_target)
+            work = _step("interval", secs=work_s, meters=work_m, target=main_target, secondary=rpm.get("main"))
             group = {
                 "type": "RepeatGroupDTO",
                 "stepType": {"stepTypeId": 6, "stepTypeKey": "repeat", "displayOrder": 6},
@@ -255,16 +295,17 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None, zones: di
                 "endCondition": {"conditionTypeId": 7, "conditionTypeKey": "iterations", "displayOrder": 7, "displayable": False},
                 "endConditionValue": n,
                 "smartRepeat": False,
-                "workoutSteps": [work, _step("recovery", secs=rec_s, target=t["recovery"])],
+                "workoutSteps": [work, _step("recovery", secs=rec_s, target=t["recovery"], secondary=rpm.get("recovery"))],
             }
             steps.append(group)
             work_time = work_s or (work_m or 1000) / (main_target["targetValueTwo"] if main_target and main_target["targetType"]["workoutTargetTypeId"] == 6 else 3.3)
             used += n * (work_time + rec_s)
             cd = max(cd, total - used + cd) if total > used else cd
         else:
-            steps.append(_step("interval", secs=max(total - used, 300), target=main_target, description=w.get("title")))
+            steps.append(_step("interval", secs=max(total - used, 300), target=main_target, description=w.get("title"),
+                               secondary=rpm.get("main")))
         if cd:
-            steps.append(_step("cooldown", secs=cd, target=cd_target))
+            steps.append(_step("cooldown", secs=cd, target=cd_target, secondary=rpm.get("cooldown")))
     else:
         steps.append(_step("interval", secs=total, description=w.get("title")))
     _number(steps)

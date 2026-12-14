@@ -39,6 +39,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from . import ai, crypto, garmin_workout, metrics
+from . import settings as settings_mod
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
@@ -284,6 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--note-enc", default="", help="note/mood encrypted by the dashboard (JSON envelope)")
     parser.add_argument("--chat-enc", default="", help="chat question encrypted by the dashboard (answer only, no sync)")
     parser.add_argument("--garmin-enc", default="", help="workout encrypted by the dashboard: create + schedule it in Garmin")
+    parser.add_argument("--settings-enc", default="", help="training settings encrypted by the dashboard (saved, then replanned)")
     parser.add_argument("--mood", type=int, choices=range(1, 6), help="self-rated mood 1 (awful) - 5 (great)")
     parser.add_argument("--no-ai", action="store_true", help="skip the AI, use rule-based advice")
     parser.add_argument("--no-sync", action="store_true", help="skip Garmin sync, recompute from stored data")
@@ -298,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     if wanted and wanted not in {u.id for u in users}:
         log.error("Unknown user %r - add config/users/%s.yaml", wanted, wanted)
         return 2
-    personal = any(x.strip() for x in (args.note, args.note_enc, args.chat_enc, args.garmin_enc)) or args.mood
+    personal = any(x.strip() for x in (args.note, args.note_enc, args.chat_enc, args.garmin_enc, args.settings_enc)) or args.mood
     if personal and not wanted and len(users) > 1:
         log.error("--user is required for notes, mood, chat and Garmin requests")
         return 2
@@ -339,8 +341,18 @@ def run_user(user: User, args: argparse.Namespace) -> int:
         store = demo.generate(today=today)
     else:
         store = crypto.load_encrypted(store_path, password, default={}) or {}
-        if not args.no_sync and not args.chat_enc.strip() and not args.garmin_enc.strip():  # answered from stored data
+        quick = args.chat_enc.strip() or args.garmin_enc.strip() or args.settings_enc.strip()
+        if not args.no_sync and not quick:  # answered from stored data
             sync_garmin(store, args.days, today, user)
+
+    if args.settings_enc.strip():
+        try:
+            store["settings"] = settings_mod.sanitize(crypto.decrypt_json(json.loads(args.settings_enc), password))
+            store["settings_saved_at"] = datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds")
+        except Exception as exc:  # noqa: BLE001
+            log.error("Could not decrypt the settings: %s", exc)
+            return 1
+    config = settings_mod.effective_config(config, store.get("settings"))
 
     note, mood, fuel = args.note.strip(), args.mood, {}
     if args.note_enc.strip():
@@ -408,7 +420,8 @@ def run_user(user: User, args: argparse.Namespace) -> int:
         if result.get("source") != "fallback":
             store.pop("ai_failure", None)
     record_outlook(store)
-    store["config"] = {"events": summary["events"], "athlete_name": config.get("athlete", {}).get("name"), "user": user.id}
+    store["config"] = {"events": summary["events"], "athlete_name": config.get("athlete", {}).get("name"), "user": user.id,
+                       "settings": settings_mod.editable(config), "settings_saved_at": store.get("settings_saved_at")}
     store["updated_at"] = result["generated_at"]
     prune(store, today)
 

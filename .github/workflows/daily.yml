@@ -26,6 +26,10 @@ on:
         description: "Encrypted workout to send to Garmin (set by the dashboard, leave empty)"
         required: false
         default: ""
+      settings_enc:
+        description: "Encrypted training settings (set by the dashboard, leave empty)"
+        required: false
+        default: ""
       days:
         description: "Days to re-sync from Garmin (empty = 3, or 120 on first run)"
         required: false
@@ -81,6 +85,7 @@ jobs:
           NOTE_ENC: ${{ inputs.note_enc }}
           CHAT_ENC: ${{ inputs.chat_enc }}
           GARMIN_ENC: ${{ inputs.garmin_enc }}
+          SETTINGS_ENC: ${{ inputs.settings_enc }}
           DAYS: ${{ inputs.days }}
           NO_AI: ${{ inputs.no_ai || github.event_name == 'schedule' }}
         run: |
@@ -88,6 +93,7 @@ jobs:
           [ -n "$USER_ID" ] && args+=(--user "$USER_ID")
           [ -n "$NOTE_ENC" ] && args+=(--note-enc "$NOTE_ENC")
           [ -n "$CHAT_ENC" ] && args+=(--chat-enc "$CHAT_ENC")
+          [ -n "$SETTINGS_ENC" ] && args+=(--settings-enc "$SETTINGS_ENC")
           [ -n "$GARMIN_ENC" ] && args+=(--garmin-enc "$GARMIN_ENC")
           [ -n "$DAYS" ] && args+=(--days "$DAYS")
           [ "$NO_AI" = "true" ] && args+=(--no-ai)

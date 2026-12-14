@@ -7,6 +7,8 @@ from datetime import date, timedelta
 from statistics import mean
 from typing import Any, Iterable
 
+from .settings import normalize_availability
+
 SPORTS = ("run", "bike", "swim", "strength", "other")
 
 CTL_DAYS = 42
@@ -1088,6 +1090,7 @@ def build_summary(store: dict[str, Any], config: dict[str, Any], today: date, hi
         "fitness": {"current": current, "series": series_tail},
         "weekly_volume": volume,
         "season": season_plan(events, (config.get("availability") or {}).get("weekly_hours"), volume, today),
+        "availability": normalize_availability(config.get("availability")),
         "adherence": adherence,
         "zones": zones,
         "last_session": last_session(activities, adherence, zones, today),

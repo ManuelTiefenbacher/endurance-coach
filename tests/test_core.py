@@ -626,3 +626,52 @@ def test_garmin_targets_bike_power_everywhere_run_hr_low_zones_pace_high_zones()
     mp = flat(build_workout({"sport": "run", "intensity": "race-pace", "duration_min": 70, "title": "MP",
                              "structure": "15 min warm-up, 40 min at 4:30/km, 10 min cool-down"}, None, zones))
     assert mp[1]["targetType"]["workoutTargetTypeKey"] == "heart.rate.zone" and (mp[1]["targetValueOne"], mp[1]["targetValueTwo"]) == (153, 161)
+
+def test_indoor_bike_steps_get_cadence_targets_outdoor_only_when_written():
+    from coach.garmin_workout import build_workout
+    flat = lambda w: [s for st in w["workoutSegments"][0]["workoutSteps"] for s in (st.get("workoutSteps") or [st])]
+    rpm = lambda w: [(s["stepType"]["stepTypeKey"], s.get("secondaryTargetValueOne"), s.get("secondaryTargetValueTwo")) for s in flat(w)]
+    zones = {"bike": {"ftp": 250}}
+    vo2 = build_workout({"sport": "bike", "intensity": "vo2max", "duration_min": 60, "title": "Indoor VO2max",
+                         "structure": "15 min warm-up, 5x4 min at 280-300 W, 3 min easy spin, 10 min cool-down"}, None, zones)
+    assert rpm(vo2) == [("warmup", 85, 95), ("interval", 95, 105), ("recovery", 85, 95), ("cooldown", 85, 95)]
+    assert flat(vo2)[1]["secondaryTargetType"]["workoutTargetTypeKey"] == "cadence"
+    torque = build_workout({"sport": "bike", "intensity": "tempo", "duration_min": 60, "title": "Zwift torque",
+                            "structure": "10 min warm-up at 95-100 rpm, 4x8 min low cadence 200-220 W, 4 min easy, 10 min cool-down"}, None, zones)
+    assert rpm(torque)[:2] == [("warmup", 95, 100), ("interval", 60, 70)]
+    outdoor = build_workout({"sport": "bike", "intensity": "easy", "duration_min": 90, "title": "Endurance ride",
+                             "structure": "90 min steady at 160-180 W"}, None, zones)
+    assert rpm(outdoor) == [("interval", None, None)]
+
+
+def test_settings_are_sanitised_and_override_the_yaml_config():
+    from coach import settings
+    raw = {"athlete": {"max_hr": "188", "ftp_bike": 9999, "css_swim": "1:45", "sex": "x", "evil": 1},
+           "availability": {"weekly_hours": "8,5", "rest_days": ["mon", "Friday", "nonsense"], "long_run_days": "Sun",
+                            "gym_access": 1, "swim_days": ["Wednesday", "Monday"]},
+           "goals": "Sub 3:10", "events": [{"name": "VCM", "date": "2027-04-18", "goal_time": "3:10:00", "sport": "run", "priority": "A"},
+                                           {"name": "bad date", "date": "2027-13-01"}, {"date": "2027-05-01"}],
+           "coach": {"plan_days": 99, "language": "Deutsch"}}
+    s = settings.sanitize(raw)
+    assert s["athlete"] == {"max_hr": 188, "ftp_bike": None, "css_swim": "1:45", "sex": None}
+    av = s["availability"]
+    assert av["weekly_hours"] == 8.5 and av["rest_days"] == ["Monday", "Friday"] and av["long_run_days"] == ["Sunday"]
+    assert av["swim_days"] == ["Monday", "Wednesday"] and av["gym_access"] is True
+    assert [e["name"] for e in s["events"]] == ["VCM"] and s["coach"] == {"language": "Deutsch"}
+    yaml_cfg = {"athlete": {"name": "Me", "max_hr": 180, "lthr_run": 170}, "events": [{"name": "Old", "date": "2026-01-01"}],
+                "availability": {"weekly_hours": 9, "rest_day": "Monday", "long_run_day": "Saturday", "long_ride_day": "Saturday"},
+                "coach": {"language": "English", "plan_days": 7}}
+    cfg = settings.effective_config(yaml_cfg, s)
+    assert cfg["athlete"]["max_hr"] == 188 and cfg["athlete"]["lthr_run"] == 170 and cfg["athlete"]["name"] == "Me"
+    assert cfg["availability"]["long_run_days"] == ["Sunday"] and cfg["availability"]["long_ride_days"] == ["Saturday"]
+    assert cfg["events"][0]["name"] == "VCM" and cfg["goals"] == "Sub 3:10" and cfg["coach"]["plan_days"] == 7
+    assert settings.effective_config(yaml_cfg, None)["availability"]["rest_days"] == ["Monday"]  # legacy single day
+
+
+def test_script_advice_respects_scheduled_rest_day():
+    from coach import ai
+    summary = {"readiness_heuristic": 80, "recovery": {"flags": []}, "hr": {"rest": 50, "max": 190},
+               "availability": {"rest_days": ["Friday"]}}
+    advice = ai.fallback_coach(summary, date(2026, 12, 11), "disabled")  # a Friday
+    assert advice["today"]["sport"] == "rest" and "rest day" in advice["today_focus"]["title"].lower()
+    assert ai.fallback_coach(summary, date(2026, 12, 10), "disabled")["today"]["sport"] == "run"

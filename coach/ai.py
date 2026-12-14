@@ -188,7 +188,14 @@ high ATL/CTL ratio, negative TSB below about -25, or a subjective note of illnes
 stress or high load is a sign of non-functional overreaching - mention it and relate it to the data when you see it.
 - Give concrete, executable workouts: warm-up, main set, cool-down with pace (min/km), HR (bpm) and/or power targets \
 taken from training_zones (heart-rate zones from the lactate threshold, threshold pace zones, power zones from FTP) \
-and goal paces; name the zone, e.g. "endurance zone 2 (138-146 bpm)". Respect availability, rest day and constraints.
+and goal paces; name the zone, e.g. "endurance zone 2 (138-146 bpm)". Respect availability and constraints.
+- availability is set by the athlete and is binding: rest_days are full rest (at most gentle mobility); long runs only \
+on long_run_days and long rides on long_ride_days; swims only on swim_days (none without pool_access); gym strength \
+only on gym_days when gym_access is true (otherwise bodyweight/band strength at home); indoor_bike_days are rides on \
+the indoor trainer. Keep the planned weekly total close to weekly_hours (season_plan down weeks may go lower). \
+main_goals are the athlete's own priorities - weigh them when planning and in race_outlook.
+- Indoor trainer rides: start the title with "Indoor" and give a cadence (rpm) for every part (warm-up, intervals, \
+recoveries, cool-down), e.g. "5 min 150-170 W at 90-95 rpm"; low-cadence strength work 60-70 rpm.
 - Target types: bike - always power (watts, from FTP power zones) for every part incl. warm-up, recoveries and \
 cool-down; run - heart rate (bpm) for zones 1-3 (easy, long, tempo, race pace for long races) and pace (min/km) for \
 zones 4-5 (threshold, VO2max intervals). Garmin workouts are built the same way.
@@ -337,7 +344,8 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
                               for a in activities.values() if a.get("date") == today.isoformat()],
         "last_session": summary.get("last_session"),
         "athlete": config.get("athlete", {}),
-        "availability": config.get("availability", {}),
+        "availability": summary.get("availability") or config.get("availability", {}),
+        "main_goals": config.get("goals"),
         "athlete_constraints": config.get("notes"),
         "heart_rate": summary["hr"],
         "events": [{k: v for k, v in e.items() if k != "phase_timeline"} for e in summary["events"]],
@@ -577,8 +585,12 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
     zone2 = next((z for z in ((summary.get("zones") or {}).get("run") or {}).get("hr") or [] if z["zone"] == "Z2"), None)
     z2 = (f"{zone2['lo']}-{zone2['hi']} bpm" if zone2 else
           f"{int(rest_hr + 0.6 * (max_hr - rest_hr))}-{int(rest_hr + 0.7 * (max_hr - rest_hr))} bpm")
+    rest_day = today.strftime("%A") in ((summary.get("availability") or {}).get("rest_days") or [])
     if status == "red":
         today_w = _rest_or("rest", "Rest day", 0, "rest", "Full rest, light walk and mobility if you like.", "Recover; signals are suppressed.", today)
+    elif rest_day:
+        today_w = _rest_or("rest", "Scheduled rest day", 0, "rest", "Full rest - gentle walk or mobility if you like.",
+                           "Your scheduled rest day: absorb the training of the last days.", today)
     elif status == "amber":
         today_w = _rest_or("run", "Easy aerobic run", 40, "easy", f"40 min easy, heart rate {z2}.", "Maintain aerobic stimulus with low stress.", today)
     else:
@@ -586,6 +598,9 @@ def fallback_coach(summary: dict[str, Any], today: date, reason: str) -> dict[st
     if status == "red":
         focus = {"title": "Recover: rest and sleep 8+ h tonight", "why": "; ".join(flags) or f"Readiness only {score}.",
                  "actions": ["Skip hard training today", "Eat enough carbs and protein", "Lights out 30 min earlier"]}
+    elif rest_day:
+        focus = {"title": "Rest day: recover and prepare the next sessions", "why": "Scheduled rest day in your settings.",
+                 "actions": ["No training today", "Eat and drink well", "Go to bed on time"]}
     elif status == "amber":
         focus = {"title": "Keep it easy and bank sleep", "why": "; ".join(flags) or f"Readiness {score} is moderate.",
                  "actions": [f"Stay in zone 2 ({z2})", "No intensity today", "Aim for 8 h in bed"]}
