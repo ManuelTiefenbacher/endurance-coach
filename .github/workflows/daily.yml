@@ -141,6 +141,7 @@ jobs:
 
   deploy:
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}   # the skipped check job would skip it otherwise
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
