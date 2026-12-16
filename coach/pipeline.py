@@ -1,7 +1,7 @@
 """End-to-end pipeline: Garmin sync -> metrics -> AI coach -> encrypted store (-> static site).
 
 Usage:
-    python -m coach.pipeline [--user ID] [--days N] [--note "felt tired"] [--no-ai] [--demo] [--site _site]
+    python -m coach.pipeline [--user ID] [--days N] [--note "felt tired"] [--no-ai] [--scheduled] [--demo] [--site _site]
 
 Users: one config/users/<id>.yaml per user (<id> = dashboard login name). Data lives in data/<id>/.
 Per-user secrets carry the upper-case user suffix, e.g. DASHBOARD_PASSWORD_ANNA (list them in the
@@ -42,7 +42,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from . import accounts, ai, crypto, garmin_workout, metrics
+from . import accounts, ai, crypto, garmin_workout, metrics, schedule
 from . import settings as settings_mod
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -317,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--settings-enc", default="", help="training settings encrypted by the dashboard (saved, then replanned)")
     parser.add_argument("--session-enc", default="", help="sealed dashboard payload: password of a self-service account + action")
     parser.add_argument("--mood", type=int, choices=range(1, 6), help="self-rated mood 1 (awful) - 5 (great)")
+    parser.add_argument("--scheduled", action="store_true", help="hourly check: run sync + AI for users whose daily run time is due")
     parser.add_argument("--no-ai", action="store_true", help="skip the AI, use rule-based advice")
     parser.add_argument("--no-sync", action="store_true", help="skip Garmin sync, recompute from stored data")
     parser.add_argument("--demo", action="store_true", help="use synthetic data instead of Garmin")
@@ -336,13 +337,21 @@ def main(argv: list[str] | None = None) -> int:
         log.error("--user is required for notes, mood, chat and Garmin requests")
         return 2
     targets = [u for u in users if u.id == wanted or not wanted]
+    due: dict[str, str] = {}
+    if args.scheduled:
+        due = schedule.due(schedule_file(), {u.id for u in targets})
+        log.info("Daily runs due: %s", ", ".join(due) or "none")
+        targets, args.no_ai = [u for u in targets if u.id in due], False
+        for user in targets:
+            if user.locked and (pw := accounts.load_autorun(user.dir)):
+                user.session = {"user": user.id, "password": pw}
     if args.session_enc.strip() and (code := attach_session(targets[0], args.session_enc)):
         return code
     done, failed = 0, []
     for user in targets:
         if not user.password:
             if user.locked:
-                log.info("Skipping %s: self-service account, syncs when the user opens the dashboard", user.id)
+                log.info("Skipping %s: self-service account without daily run, syncs when the user opens the dashboard", user.id)
             else:
                 log.warning("Skipping %s: secret DASHBOARD_PASSWORD_%s is not set", user.id, user.id.upper())
             continue
@@ -354,10 +363,12 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # noqa: BLE001 - one user's failure must not block the others
             log.exception("Pipeline failed for %s", user.id)
             code = 1
+        if user.id in due:  # once per day, also after a failure (no retry every hour)
+            schedule.mark(schedule_file(), user.id, due[user.id])
         done += 1
         if code:
             failed.append(user.id)
-    if not done and not (not wanted and any(u.locked for u in users)):
+    if not done and not (not wanted and any(u.locked for u in users)) and not args.scheduled:
         log.error("No user processed - is DASHBOARD_PASSWORD (or DASHBOARD_PASSWORD_<USER>) set?")
         return 2
     if args.site:
@@ -370,6 +381,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::Pipeline failed for: {', '.join(failed)}")
         return 1 if wanted or len(failed) == done else 0
     return 0
+
+
+def schedule_file() -> Path:
+    return DATA_DIR / "schedule.json"
+
+
+def sync_schedule(user: User, config: dict[str, Any]) -> None:
+    """Publish the user's daily run time to data/schedule.json (self-service accounts: also seal the password)."""
+    coach_cfg = config.get("coach") or {}
+    run_at = schedule.parse_time(coach_cfg.get("daily_run"))
+    if user.locked:
+        if run_at and not accounts.save_autorun(user.dir, user.password):
+            log.warning("Daily run for %s needs the SESSION_PRIVATE_KEY secret", user.id)
+            run_at = None
+        if not run_at:
+            accounts.remove_autorun(user.dir)
+    schedule.update(schedule_file(), user.id, run_at, coach_cfg.get("timezone"))
 
 
 def attach_session(user: User, raw: str) -> int:
@@ -487,6 +515,8 @@ def run_user(user: User, args: argparse.Namespace) -> int:
             log.error("Could not decrypt the settings: %s", exc)
             return 1
     config = settings_mod.effective_config(config, store.get("settings"))
+    if not args.demo:
+        sync_schedule(user, config)
     if user.locked and not os.getenv("GEMINI_API_KEY"):
         config["_no_ai_hint"] = accounts.NO_AI_HINT
 

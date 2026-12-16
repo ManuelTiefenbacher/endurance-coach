@@ -1,9 +1,10 @@
 name: Daily sync & coach
-run-name: ${{ inputs.user && format('Coach · {0}', inputs.user) || 'Daily sync & coach' }}
+run-name: ${{ inputs.user && format('Coach · {0}', inputs.user) || github.event.schedule == '7 * * * *' && 'Daily run check' || 'Daily sync & coach' }}
 
 on:
   schedule:
     - cron: "0 0 * * *"   # 01:00 CET / 02:00 CEST - Garmin sync + script-based advice only; the AI runs on demand
+    - cron: "7 * * * *"   # hourly: sync + AI coach for users whose "daily run" time (dashboard settings) is due
   workflow_dispatch:
     inputs:
       user:
@@ -48,12 +49,25 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: coach-pipeline
-  cancel-in-progress: false
-
 jobs:
+  # Hourly schedule only: cheap look at data/schedule.json (no pip install); the pipeline runs only when a user is due.
+  check:
+    if: ${{ github.event.schedule == '7 * * * *' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: due
+        run: python3 -m coach.schedule
+
   build:
+    needs: check
+    if: ${{ !cancelled() && needs.check.result != 'failure' && needs.check.outputs.due != 'false' }}
+    concurrency:   # job level, so the hourly check never queues behind (or cancels) a dashboard request
+      group: coach-pipeline
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 45   # hard stop; each user's AI step has its own budget before falling back
     steps:
@@ -87,6 +101,7 @@ jobs:
           # Opens the dashboard's sealed requests (self-service accounts need no per-user secrets).
           SESSION_PRIVATE_KEY: ${{ secrets.SESSION_PRIVATE_KEY }}
           SESSION_ENC: ${{ inputs.session_enc }}
+          SCHEDULED: ${{ github.event.schedule == '7 * * * *' }}
           USER_ID: ${{ inputs.user }}
           NOTE: ${{ inputs.note }}
           NOTE_ENC: ${{ inputs.note_enc }}
@@ -94,7 +109,7 @@ jobs:
           GARMIN_ENC: ${{ inputs.garmin_enc }}
           SETTINGS_ENC: ${{ inputs.settings_enc }}
           DAYS: ${{ inputs.days }}
-          NO_AI: ${{ inputs.no_ai || github.event_name == 'schedule' }}
+          NO_AI: ${{ inputs.no_ai || github.event.schedule == '0 0 * * *' }}
         run: |
           args=(--site _site --note "$NOTE")
           [ -n "$USER_ID" ] && args+=(--user "$USER_ID")
@@ -105,6 +120,7 @@ jobs:
           [ -n "$SESSION_ENC" ] && args+=(--session-enc "$SESSION_ENC")
           [ -n "$DAYS" ] && args+=(--days "$DAYS")
           [ "$NO_AI" = "true" ] && args+=(--no-ai)
+          [ "$SCHEDULED" = "true" ] && args+=(--scheduled)
           python -m coach.pipeline "${args[@]}"
 
       - name: Commit encrypted data
@@ -115,7 +131,7 @@ jobs:
           git config user.name "endurance-coach-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A data/ config/users/   # account creation / deletion by the admin changes config/users
-          git diff --cached --quiet || git commit -m "data: ${USER_ID:-daily} sync $(date -u +%F)"
+          git diff --cached --quiet || git commit -m "data: ${USER_ID:-${{ github.event.schedule == '7 * * * *' && 'daily run' || 'daily' }}} sync $(date -u +%F)"
           git pull --rebase --quiet && git push
 
       - uses: actions/configure-pages@v5

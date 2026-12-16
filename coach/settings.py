@@ -10,6 +10,8 @@ import re
 from datetime import date
 from typing import Any
 
+from .schedule import parse_time
+
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 DAY_LISTS = ("rest_days", "long_run_days", "long_ride_days", "swim_days", "gym_days")
 # Old single-day YAML keys -> list keys
@@ -95,6 +97,8 @@ def sanitize(raw: Any) -> dict[str, Any]:
             co["language"] = _text(c.get("language"), 30)
         if "plan_days" in c and _num(c.get("plan_days"), 3, 14, int):
             co["plan_days"] = _num(c.get("plan_days"), 3, 14, int)
+        if "daily_run" in c:  # "HH:MM" or None = no daily run
+            co["daily_run"] = parse_time(c.get("daily_run"))
         out["coach"] = co
     return out
 
@@ -139,5 +143,5 @@ def editable(config: dict[str, Any]) -> dict[str, Any]:
         "goals": config.get("goals"),
         "notes": config.get("notes"),
         "events": [{**e, "date": str(e.get("date"))} for e in config.get("events") or []],
-        "coach": {k: (config.get("coach") or {}).get(k) for k in ("language", "plan_days")},
+        "coach": {k: (config.get("coach") or {}).get(k) for k in ("language", "plan_days", "daily_run")},
     }

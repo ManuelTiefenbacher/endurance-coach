@@ -1382,6 +1382,11 @@ function openSettings() {
       `<label class="sd-c" title="${label} on ${d}"><input type="checkbox" data-k="${k}" value="${d}" ${(av[k] || []).includes(d) ? "checked" : ""} /><i></i></label>`).join("")}`).join("");
   $("#set-events").innerHTML = "";
   (st.events || []).forEach((ev) => addEventRow(ev));
+  const hint = $("#set-daily-hint");
+  hint.dataset.base ||= hint.textContent;
+  hint.textContent = hint.dataset.base + ((session.data || {}).account?.locked
+    ? " Your account is self-service: for this the workflow keeps your password sealed (only the workflow's key opens it – nobody can read it in the repository). Choose “Off” to delete it."
+    : "");
   $("#set-saved").textContent = cfg.settings_saved_at ? `last saved ${new Date(cfg.settings_saved_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "defaults from the config file";
   const busy = $("#feel-send").disabled;
   $("#set-save").disabled = !dispatchOk() || busy;

@@ -790,3 +790,68 @@ def yaml_load(path):
     import yaml
 
     return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_daily_run_time_schedules_sync_and_ai_also_for_self_service_accounts(tmp_path, monkeypatch):
+    import json
+    import shutil
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    from coach import accounts, pipeline, schedule, settings
+
+    monkeypatch.setattr(crypto.encrypt_json, "__defaults__", (1000,))
+    cfg, data, site = tmp_path / "cfg", tmp_path / "data", tmp_path / "site"
+    cfg.mkdir()
+    (cfg / "max.yaml").write_text("primary: true\nathlete: {name: Max}\n", encoding="utf-8")
+    shutil.copy(Path(pipeline.ROOT) / "config" / "users" / "_template.yaml", cfg / "_template.yaml")
+    monkeypatch.setattr(pipeline, "CONFIG_DIR", cfg)
+    monkeypatch.setattr(pipeline, "DATA_DIR", data)
+    pem = crypto.new_private_key_pem()
+    pub = crypto.public_key_b64(pem)
+    for k, v in {"SESSION_PRIVATE_KEY": pem, "DASHBOARD_PASSWORD": "pw-max", "GITHUB_REPOSITORY": "o/r"}.items():
+        monkeypatch.setenv(k, v)
+    for k in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+
+    def run(user, pw, *extra, **sess):
+        return pipeline.main(["--no-sync", "--no-ai", "--today", "2026-12-16", "--user", user, "--site", str(site), *extra,
+                              "--session-enc", json.dumps(crypto.seal_json({"user": user, "password": pw, **sess}, pub))])
+
+    def save_settings(user, pw, daily_run):
+        return run(user, pw, "--settings-enc", json.dumps(crypto.encrypt_json({"coach": {"daily_run": daily_run}}, pw)))
+
+    assert settings.sanitize({"coach": {"daily_run": "6:00"}})["coach"]["daily_run"] == "06:00"
+    assert settings.sanitize({"coach": {"daily_run": "25:00"}})["coach"]["daily_run"] is None
+    assert run("max", "pw-max", action="admin_create", id="anna", name="Anna", new_password="initial-pw1") == 0
+    assert not accounts.autorun_file(data / "anna").exists()  # opt-in only
+    assert save_settings("anna", "initial-pw1", "06:00") == 0 and save_settings("max", "pw-max", "07:00") == 0
+    assert accounts.load_autorun(data / "anna") == "initial-pw1"
+    assert not accounts.autorun_file(data / "max").exists()  # secret-based account needs no sealed password
+    plan = schedule.load(pipeline.schedule_file())
+    assert plan["anna"] == {"daily_run": "06:00", "timezone": "Europe/Vienna"} and plan["max"]["daily_run"] == "07:00"
+
+    utc = lambda h, m=0, d=16: datetime(2026, 12, d, h, m, tzinfo=timezone.utc)  # noqa: E731 - Vienna = UTC+1
+    f = pipeline.schedule_file()
+    assert schedule.due(f, now=utc(4, 59)) == {} and schedule.due(f, now=utc(5, 30)) == {"anna": "2026-12-16"}
+    assert set(schedule.due(f, now=utc(6, 10))) == {"anna", "max"} and schedule.due(f, now=utc(10, 30)) == {}
+    schedule.update(f, "late", "23:00", None)
+    assert schedule.due(f, now=utc(0, 30, 17)) == {"late": "2026-12-16"}  # after midnight, still yesterday's run
+    schedule.update(f, "late", None, None)
+
+    # The hourly check runs the due user (password unsealed, AI enabled) exactly once per day.
+    real_due, now = schedule.due, utc(5, 30)
+    monkeypatch.setattr(schedule, "due", lambda path, users=None, now_=None: real_due(path, users, now))
+    before = crypto.load_encrypted(data / "anna" / "store.enc", "initial-pw1").get("updated_at")
+    assert pipeline.main(["--scheduled", "--no-sync", "--no-ai", "--today", "2026-12-16", "--site", str(site)]) == 0
+    store = crypto.load_encrypted(data / "anna" / "store.enc", "initial-pw1")
+    assert store["updated_at"] != before and "No AI key" in str(store["coach"].get("ai_error"))  # AI was attempted
+    assert schedule.load(f)["anna"]["last_run"] == "2026-12-16" and "last_run" not in schedule.load(f)["max"]
+    assert real_due(f, now=now) == {}
+
+    # A password change re-seals it; "Off" deletes the sealed password and the schedule entry.
+    assert run("anna", "initial-pw1", action="password", new_password="new-secret-9") == 0
+    assert accounts.load_autorun(data / "anna") == "new-secret-9"
+    assert save_settings("anna", "new-secret-9", None) == 0
+    assert not accounts.autorun_file(data / "anna").exists() and "anna" not in schedule.load(f)
+

@@ -154,8 +154,46 @@ def change_password(user_dir: Path, old: str, new: str, store: dict[str, Any]) -
     for path in files(user_dir).values():  # re-encrypt every secret file; the store is saved by the caller
         if path.exists():
             crypto.save_encrypted(path, crypto.load_encrypted(path, old), new)
+    if autorun_file(user_dir).exists():
+        save_autorun(user_dir, new)
     store.setdefault("account", {})["must_change"] = False
     return "Password changed."
+
+
+def autorun_file(user_dir: Path) -> Path:
+    return user_dir / "autorun.sealed"
+
+
+def save_autorun(user_dir: Path, password: str) -> bool:
+    """Opt-in daily run: keep the password sealed for the workflow (only SESSION_PRIVATE_KEY opens it).
+
+    Rewritten only when the password differs. False when the workflow has no key (daily run impossible).
+    """
+    pem, path = os.getenv("SESSION_PRIVATE_KEY"), autorun_file(user_dir)
+    if not pem:
+        return False
+    if load_autorun(user_dir) == password:
+        return True
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(crypto.seal_json({"password": password}, crypto.public_key_b64(pem))), encoding="utf-8")
+    return True
+
+
+def load_autorun(user_dir: Path) -> str | None:
+    pem, path = os.getenv("SESSION_PRIVATE_KEY"), autorun_file(user_dir)
+    if not (pem and path.exists()):
+        return None
+    try:
+        pw = (crypto.open_sealed(json.loads(path.read_text(encoding="utf-8")), pem) or {}).get("password")
+    except Exception:  # noqa: BLE001 - e.g. the key was rotated
+        return None
+    if pw and os.getenv("GITHUB_ACTIONS"):
+        print(f"::add-mask::{pw}")
+    return pw or None
+
+
+def remove_autorun(user_dir: Path) -> None:
+    autorun_file(user_dir).unlink(missing_ok=True)
 
 
 def refresh_dispatch(user_dir: Path, password: str, token: str | None, repo: str) -> None:

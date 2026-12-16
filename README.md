@@ -11,7 +11,7 @@ an **encrypted** web dashboard on GitHub Pages.
 
 ```
 GitHub Actions (daily 01:00 CET Garmin sync with script-based advice; the AI coach runs when you press
-*Generate AI* / *Update coach* on the dashboard, or manual "Run workflow" with a note)
+*Generate AI* / *Update coach* on the dashboard, at your optional **daily run time**, or manual "Run workflow" with a note)
   ├─ coach/garmin.py    sleep, HRV, resting HR, stress, body battery, readiness, training status,
   │                     VO2max, activities, weight, race predictions  (garminconnect library)
   ├─ coach/metrics.py   CTL/ATL/TSB (fitness/fatigue/form), weekly volume per sport,
@@ -116,11 +116,21 @@ How it works: the browser encrypts the request (password, Garmin login, key) wit
 (RSA-OAEP + AES-GCM), so workflow inputs and logs only show ciphertext. The workflow stores Garmin tokens,
 the AI key and all data **encrypted with the user's password** (`data/<login>/*.enc`). Limits:
 
-- No 01:00 sync for these accounts (the password is needed): the dashboard syncs when they open it (every 2 h at most).
+- No 01:00 sync for these accounts (the password is needed): the dashboard syncs when they open it (every 2 h at most),
+  unless they choose a **daily run time** – then their password is kept sealed for the workflow
+  (`data/<login>/autorun.sealed`, only `SESSION_PRIVATE_KEY` opens it; *Off* deletes it).
 - A forgotten password cannot be reset – delete the account (👤 → Admin) and create it again.
 - You control the workflow code, so this protects against reading stored data and logs, not against a
   deliberately modified workflow.
 - Delete removes the profile and all data of the account; the primary account cannot be deleted.
+
+### Daily run time
+
+Settings → *Training time* → **Daily run with AI coach** (full hours, *Off* by default): every day at that time
+(user's time zone) the workflow syncs Garmin and the AI coach writes new advice. An hourly workflow run
+(*Daily run check*, cron `7 * * * *`) reads `data/schedule.json` (times and dates only, no health data) in a few
+seconds without installing anything, and starts the real pipeline only when a user is due. GitHub schedules are
+often 10–60 min late; a run still counts up to 4 h after its time, once per day (no retry every hour after a failure).
 
 ## Daily use
 
