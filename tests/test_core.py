@@ -697,3 +697,96 @@ def test_bike_indoor_setting_adds_cadence_and_data_values_ignore_typed_numbers()
     v = metrics.values_from_data(store, {"max_hr": 200, "lthr_run": 180, "ftp_bike": 300}, date(2026, 12, 14))
     assert (v["max_hr"]["value"], v["lthr_run"]["value"], v["ftp_bike"]["value"]) == (193, 171, 262)
     assert v["ftp_bike"]["source"] == "Garmin FTP" and v["resting_hr"]["source"] == "default value"
+
+
+
+def test_self_service_account_lifecycle_never_needs_user_secrets(tmp_path, monkeypatch):
+    import json
+    import os
+    import shutil
+    from pathlib import Path
+
+    import garminconnect
+
+    from coach import accounts, pipeline
+
+    monkeypatch.setattr(crypto.encrypt_json, "__defaults__", (1000,))  # fast PBKDF2 in tests
+    cfg, data, site = tmp_path / "cfg", tmp_path / "data", tmp_path / "site"
+    cfg.mkdir()
+    (cfg / "max.yaml").write_text("primary: true\nathlete: {name: Max}\n", encoding="utf-8")
+    shutil.copy(Path(pipeline.ROOT) / "config" / "users" / "_template.yaml", cfg / "_template.yaml")
+    monkeypatch.setattr(pipeline, "CONFIG_DIR", cfg)
+    monkeypatch.setattr(pipeline, "DATA_DIR", data)
+    pem = crypto.new_private_key_pem()
+    pub = crypto.public_key_b64(pem)
+    for k, v in {"SESSION_PRIVATE_KEY": pem, "DASHBOARD_PASSWORD": "pw-max", "DISPATCH_TOKEN": "tok",
+                 "GITHUB_REPOSITORY": "o/r", "GEMINI_API_KEY": "admin-key"}.items():
+        monkeypatch.setenv(k, v)
+    run = lambda user, **sess: pipeline.main(["--no-sync", "--no-ai", "--today", "2026-12-06", "--user", user,  # noqa: E731
+                                              "--site", str(site), "--session-enc", json.dumps(crypto.seal_json({"user": user, **sess}, pub))])
+
+    # Only the admin (whose typed password matches the secret) can create accounts.
+    assert run("max", password="wrong", action="admin_create", id="anna", new_password="initial-pw1") == 2
+    assert run("max", password="pw-max", action="admin_create", id="anna", name="Anna", new_password="initial-pw1") == 0
+    assert yaml_load(cfg / "anna.yaml")["locked"] is True and yaml_load(cfg / "anna.yaml")["events"] == []
+    store = crypto.load_encrypted(site / "u" / "anna" / "store.enc", "initial-pw1")
+    assert store["account"]["must_change"] is True
+    assert crypto.load_encrypted(site / "u" / "anna" / "dispatch.enc", "initial-pw1") == {"token": "tok", "repo": "o/r"}
+    assert json.loads((site / "session-key.json").read_text())["spki"] == pub
+    assert [a["id"] for a in crypto.load_encrypted(data / "max" / "store.enc", "pw-max")["accounts"]] == ["anna", "max"]
+
+    # The daily run skips the locked account but still publishes its encrypted files.
+    assert pipeline.main(["--no-sync", "--no-ai", "--today", "2026-12-06", "--user", "anna", "--site", str(site)]) == 2
+    assert run("anna", password="initial-pw1", action="ai_key", gemini_key="AIzaSyA-user-key-1234567890") == 0
+    assert crypto.load_encrypted(data / "anna" / "keys.enc", "initial-pw1") == {"gemini": "AIzaSyA-user-key-1234567890"}
+    with accounts.ai_env(True, data / "anna", "initial-pw1"):
+        assert os.environ["GEMINI_API_KEY"] == "AIzaSyA-user-key-1234567890" and os.environ["COACH_PROVIDER"] == "gemini"
+    assert os.environ["GEMINI_API_KEY"] == "admin-key" and "COACH_PROVIDER" not in os.environ
+    with accounts.ai_env(True, data / "nobody", "x"):
+        assert "GEMINI_API_KEY" not in os.environ  # never the admin's key
+
+    # Garmin sign-in with MFA across two runs; the Garmin password is never written anywhere.
+    class FakeGarmin:
+        def __init__(self, *a, **kw):
+            self.client = type("C", (), {"dumps": lambda _: '{"oauth": "tokens"}'})()
+
+        def login(self):
+            return "needs_mfa", {"cookies": "c"}
+
+        def resume_login(self, state, code):
+            assert state == {"cookies": "c"} and code == "123456"
+
+        def get_full_name(self):
+            return "Anna A."
+
+    monkeypatch.setattr(garminconnect, "Garmin", FakeGarmin)
+    assert run("anna", password="initial-pw1", action="garmin", garmin_email="a@x.at", garmin_password="g-secret") == 0
+    store = crypto.load_encrypted(data / "anna" / "store.enc", "initial-pw1")
+    assert store["account"]["garmin"]["status"] == "needs_mfa" and (data / "anna" / "garmin_mfa.enc").exists()
+    assert run("anna", password="initial-pw1", action="garmin_mfa", mfa_code="123 456") == 0
+    store = crypto.load_encrypted(data / "anna" / "store.enc", "initial-pw1")
+    assert store["account"]["garmin"]["status"] == "ok" and store["account"]["garmin"]["name"] == "Anna A."
+    assert "summary" in store and store["config"]["user"] == "anna"  # a full (empty-data) coach run followed
+    assert not (data / "anna" / "garmin_mfa.enc").exists()
+    assert not any(b"g-secret" in f.read_bytes() or b"a@x.at" in f.read_bytes() for f in tmp_path.rglob("*") if f.is_file())
+
+    # Password change re-encrypts everything; the old password stops working.
+    assert run("anna", password="initial-pw1", action="password", new_password="short") == 0
+    assert crypto.load_encrypted(data / "anna" / "store.enc", "initial-pw1")["account"]["last"]["ok"] is False
+    assert run("anna", password="initial-pw1", action="password", new_password="new-secret-9") == 0
+    for name in ("store.enc", "garmin_tokens.enc", "keys.enc", "dispatch.enc"):
+        crypto.load_encrypted(data / "anna" / name, "new-secret-9")
+        with pytest.raises(Exception):
+            crypto.load_encrypted(data / "anna" / name, "initial-pw1")
+    assert crypto.load_encrypted(site / "u" / "anna" / "store.enc", "new-secret-9")["account"]["must_change"] is False
+    assert run("anna", password="new-secret-9") == 0  # plain sealed run (e.g. dashboard sync)
+    assert run("max", password="pw-max", action="admin_delete", id="anna") == 0
+    assert not (cfg / "anna.yaml").exists() and not (data / "anna").exists() and not (site / "u" / "anna").exists()
+    assert run("max", password="pw-max", action="admin_delete", id="max") == 0  # refused, reported in the store
+    assert "cannot" in crypto.load_encrypted(data / "max" / "store.enc", "pw-max")["account"]["last"]["message"]
+
+
+def yaml_load(path):
+    import yaml
+
+    return yaml.safe_load(path.read_text(encoding="utf-8"))

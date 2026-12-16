@@ -175,6 +175,7 @@ async function unlock(user, password, remember) {
   $("#app").hidden = false;
   render(data);
   await setupFeel(password);
+  if (needsOnboarding(data)) openAccount();
 }
 
 $("#unlock-form").addEventListener("submit", async (e) => {
@@ -274,10 +275,19 @@ async function setupFeel(password) {
       if (run) { job = { sentAt: new Date(run.created_at).getTime(), runId: run.id, kind: "auto" }; saveJob(job); }
     } catch (ex) { console.warn("could not check for running workflows", ex); }
   }
+  if (!job && autoSyncDue(session.data)) {
+    try {
+      setBusy(true);
+      progress(2, "Fetching your latest Garmin data…", "", "feel");
+      job = await startRun({ no_ai: "true" }, { kind: "sync" });
+    } catch (ex) { feelError(ex, { kind: "sync" }); return; }
+  }
   if (job) runJob(job);
 }
 
 async function startRun(inputs, extra) {
+  // Self-service accounts have no password secret: every run gets it sealed for the workflow only.
+  if (session.data?.account?.locked && !inputs.session_enc) inputs = { ...inputs, session_enc: await seal({ user: session.user, password: session.password }) };
   const sentAt = Date.now();
   const r = await gh("/actions/workflows/daily.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { ...inputs, user: session.user } }) });
   if (r.status !== 204) throw new Error(`GitHub refused the request (${r.status}). Is the DISPATCH_TOKEN still valid?`);
@@ -326,6 +336,7 @@ function setBusy(busy) {
   $("#mood").classList.toggle("busy", busy);
   document.querySelectorAll("#feel .fuel").forEach((x) => x.classList.toggle("busy", busy));
   document.querySelectorAll(".ai-gen").forEach((x) => { x.disabled = off; });
+  if ($("#account").open) acButtons();
   if (!busy) return;
   $("#feel-progress").hidden = false;
 }
@@ -390,7 +401,13 @@ async function trackRun(job) {
     for (let i = 0; i < 15; i++) {  // Pages may need a moment to serve the new store.enc
       const res = await fetch(userUrl("store.enc"), { cache: "no-store" }).catch(() => null);
       if (unloading) return;
-      const d = res && res.ok ? await decrypt(await res.json(), session.password) : null;
+      let d = null;
+      if (res && res.ok) {
+        const env = await res.json();
+        for (const pw of [pendingPassword, session.password].filter(Boolean)) {
+          try { d = await decrypt(env, pw); if (pw !== session.password) adoptPassword(pw); break; } catch { /* try the other one */ }
+        }
+      }
       const mine = job.kind === "chat" ? (d?.chat || []).some((c) => c.id === job.chatId)
         : job.kind === "garmin" ? (d?.garmin_push || {})[job.key]?.id === job.pushId : true;
       if (d && d.updated_at !== session.updatedAt && mine) { data = d; break; }
@@ -413,7 +430,15 @@ async function trackRun(job) {
       else { show(100, "✓ The coach answered", "ok"); setTimeout(() => { $("#chat-progress").hidden = true; }, 4000); }
       return;
     }
+    pendingPassword = null;
+    if (job.kind === "account") { accountDone(data, job, show); return; }
     const c = data.coach || {};
+    const g = data.account?.garmin;
+    if (job.kind === "sync") {
+      if (g?.status === "error") show(100, `⚠ ${esc(g.message)}`, "err");
+      else { show(100, "✓ Garmin data updated", "ok"); setTimeout(() => { $("#feel-progress").hidden = true; }, 4000); }
+      return;
+    }
     if (job.kind === "settings") {
       if (job.ai && c.source === "fallback") show(100, `⚠ Settings saved, but the AI coach failed: ${esc(c.ai_error || "unknown error")} Press “Generate AI” later.`, "err");
       else { show(100, job.ai ? "✓ Settings saved – the coach replanned with them" : "✓ Settings saved – the plan uses them from the next AI update", "ok"); setTimeout(() => { $("#feel-progress").hidden = true; }, 8000); }
@@ -443,6 +468,8 @@ function runProgress(run, jobs, job = {}) {
   let label = (STEP_LABELS.find(([re]) => re.test(cur?.name || "")) || [, "Preparing…"])[1];
   if (job.kind === "chat" && /sync garmin/i.test(cur?.name || "")) label = "The coach is thinking about your question…";
   if (job.kind === "garmin" && /sync garmin/i.test(cur?.name || "")) label = "Creating the workout in Garmin Connect…";
+  if (job.label && /sync garmin/i.test(cur?.name || "")) label = job.label;
+  if (job.kind === "sync" && /sync garmin/i.test(cur?.name || "")) label = "Fetching your latest Garmin data…";
   if (main < 0 || idx < main) return [6 + 9 * (Math.max(idx, 0) / Math.max(main, 1)), label];
   if (idx === main && cur.status === "in_progress") {
     const secs = (Date.now() - new Date(cur.started_at).getTime()) / 1000;
@@ -1395,6 +1422,169 @@ $("#set-form").addEventListener("submit", async (e) => {
     const settings_enc = JSON.stringify(await encrypt(collectSettings(), session.password));
     runJob(await startRun({ settings_enc, ...(ai ? {} : { no_ai: "true" }) }, { kind: "settings", ai }));
   } catch (ex) { feelError(ex, { kind: "settings" }); }
+});
+
+// ------------------------------------------------------------------ account (self-service users, admin)
+let sealKey = null;
+let pendingPassword = null;  // new password of a running password change (memory only, never stored)
+const AUTO_SYNC_MS = 2 * 3600e3;
+
+// Hybrid encryption to the workflow's public key: only the workflow run can open it (RSA-OAEP + AES-GCM).
+async function seal(obj) {
+  if (!sealKey) {
+    const r = await fetch(`session-key.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!r.ok) throw new Error("The sealing key is missing – the admin must set the SESSION_PRIVATE_KEY secret (see README).");
+    sealKey = await crypto.subtle.importKey("spki", b64((await r.json()).spki), { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
+  }
+  const raw = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  const wrapped = await crypto.subtle.encrypt({ name: "RSA-OAEP" }, sealKey, raw);
+  const enc = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  return JSON.stringify({ v: 1, alg: "RSA-OAEP-256+A256GCM", key: enc(wrapped), iv: enc(iv), ct: enc(ct) });
+}
+
+function adoptPassword(pw) {
+  session.password = pw;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(PW_KEY)); } catch { /* none */ }
+  if (saved?.user === session.user) localStorage.setItem(PW_KEY, JSON.stringify({ user: session.user, password: pw }));
+}
+
+const needsOnboarding = (d) => Boolean(d?.account?.locked && (d.account.must_change || d.account.garmin?.status !== "ok"));
+function autoSyncDue(d) {
+  const a = d?.account;
+  if (!a?.locked || a.must_change || a.garmin?.status !== "ok" || !dispatchOk()) return false;
+  const last = Date.parse(a.garmin.synced_at || a.garmin.at || 0);
+  return !last || Date.now() - last > AUTO_SYNC_MS;
+}
+
+function acMsg(text, ok = true) {
+  const m = $("#ac-msg");
+  m.classList.remove("ac-sticky");
+  m.hidden = !text;
+  m.textContent = text || "";
+  m.classList.toggle("ac-err", !ok);
+}
+
+function openAccount(message) {
+  const d = session.data || {}, a = d.account || {}, g = a.garmin || {};
+  const dlg = $("#account");
+  const forced = Boolean(a.locked && a.must_change);
+  dlg.dataset.forced = forced ? "1" : "";
+  $("#ac-who").textContent = session.user ? `logged in as ${session.user}` : "";
+  $("#ac-intro").hidden = !needsOnboarding(d);
+  $("#ac-secret").hidden = Boolean(a.locked);
+  document.querySelectorAll("#account .ac-self").forEach((f) => { f.hidden = !a.locked; });
+  // Until the initial password is changed, only that step is available.
+  $("#ac-garmin").hidden = $("#ac-ai").hidden = !a.locked || forced;
+  $("#ac-pw").username.value = session.user || "";
+  const mfa = g.status === "needs_mfa";
+  const gs = $("#ac-g-status");
+  gs.textContent = g.status === "ok" ? `✓ Connected${g.name ? ` as ${g.name}` : ""}${g.synced_at ? ` · last sync ${new Date(g.synced_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}`
+    : mfa ? "Waiting for the security code Garmin sent you." : g.status === "error" ? `⚠ ${g.message}` : "Not connected yet.";
+  gs.className = `ac-status ${g.status === "ok" ? "ac-ok" : "ac-warn"}`;
+  $("#ac-g-login").hidden = mfa;
+  $("#ac-g-mfa").hidden = !mfa;
+  $("#ac-g-restart").hidden = !mfa;
+  $("#ac-g-btn").textContent = mfa ? "Confirm code" : g.status === "ok" ? "Reconnect Garmin" : "Connect Garmin";
+  const keyOn = (session.data?.coach?.source && session.data.coach.source !== "fallback") || a.ai_key;
+  $("#ac-ai-status").textContent = a.ai_key ? "✓ Your AI key is saved." : "No AI key – the advice is rule-based.";
+  $("#ac-ai-status").className = `ac-status ${keyOn ? "ac-ok" : "ac-warn"}`;
+  $("#ac-admin").hidden = !a.admin;
+  $("#ac-users").innerHTML = (d.accounts || []).map((u) => `<div class="ac-u"><b>${esc(u.id)}</b><span>${esc(u.name || "")}</span>
+    <span class="muted small">${u.primary ? "admin" : u.locked ? "self-service" : "repository secrets"}</span>
+    ${u.primary ? "<span></span>" : `<button type="button" class="btn ghost ac-del" data-id="${esc(u.id)}">Delete</button>`}</div>`).join("");
+  $("#ac-msg").classList.remove("ac-sticky");
+  acButtons(message);
+  if (!dlg.open) dlg.showModal();
+}
+
+// Re-run when the busy state changes: the dialog may open before the dispatch token is decrypted.
+function acButtons(message) {
+  const busy = $("#feel-send").disabled, off = busy || !dispatchOk();
+  if (message !== undefined || !$("#ac-msg").classList.contains("ac-sticky")) {
+    acMsg(message?.text || (!dispatchOk() ? "Changes need the DISPATCH_TOKEN (see README)." : busy ? "Wait until the running update has finished." : ""), message ? message.ok : !off);
+    $("#ac-msg").classList.toggle("ac-sticky", Boolean(message?.text));
+  }
+  $("#account").querySelectorAll("button[type=submit], .ac-del, #ac-ai-rm").forEach((b) => { b.disabled = off; });
+}
+
+async function accountRun(action, fields, label) {
+  if (!dispatchOk() || $("#feel-send").disabled) return;
+  const payload = { user: session.user, password: session.password, action, ...fields };
+  $("#account").close();
+  setBusy(true);
+  progress(2, label, "", "feel");
+  try {
+    const session_enc = await seal(payload);
+    runJob(await startRun({ session_enc, no_ai: "true" }, { kind: "account", action, label }));
+  } catch (ex) { pendingPassword = null; feelError(ex, { kind: "account" }); }
+}
+
+function accountDone(data, job, show) {
+  const a = data.account || {}, last = a.last || {};
+  const ok = Boolean(last.ok);
+  show(100, `${ok ? "✓" : "⚠"} ${esc(last.message || "Done")}`, ok ? "ok" : "err");
+  if (ok) setTimeout(() => { $("#feel-progress").hidden = true; }, 8000);
+  if (!ok || needsOnboarding(data) || /^admin_/.test(job.action || "")) openAccount({ text: last.message, ok });
+}
+
+$("#who").addEventListener("click", () => openAccount());
+$("#account").addEventListener("cancel", (e) => { if ($("#account").dataset.forced === "1") e.preventDefault(); });
+$("#ac-pw").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  if (f.old.value !== session.password) { acMsg("The current password is wrong.", false); return; }
+  if (f.new.value !== f.rep.value) { acMsg("The new passwords do not match.", false); return; }
+  if (f.new.value.length < 8) { acMsg("The new password needs at least 8 characters.", false); return; }
+  pendingPassword = f.new.value;
+  accountRun("password", { new_password: f.new.value }, "Re-encrypting your data with the new password…");
+  f.reset();
+});
+$("#ac-garmin").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  if (!$("#ac-g-mfa").hidden) {
+    const code = f.code.value.trim();
+    if (!code) { acMsg("Enter the security code from Garmin.", false); return; }
+    accountRun("garmin_mfa", { mfa_code: code }, "Finishing the Garmin sign-in and loading your data…");
+  } else {
+    if (!f.email.value.trim() || !f.password.value) { acMsg("Enter your Garmin email and password.", false); return; }
+    accountRun("garmin", { garmin_email: f.email.value.trim(), garmin_password: f.password.value }, "Signing in to Garmin and loading your data…");
+  }
+  f.reset();
+});
+$("#ac-g-restart").addEventListener("click", () => {
+  $("#ac-g-login").hidden = false; $("#ac-g-mfa").hidden = true; $("#ac-g-restart").hidden = true; $("#ac-g-btn").textContent = "Connect Garmin";
+});
+$("#ac-ai").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const key = e.target.key.value.trim();
+  if (!key) { acMsg("Paste your Gemini API key first.", false); return; }
+  accountRun("ai_key", { gemini_key: key }, "Saving your AI key…");
+  e.target.reset();
+});
+$("#ac-ai-rm").addEventListener("click", () => { if (confirm("Remove your AI key? The advice becomes rule-based.")) accountRun("ai_key", { gemini_key: "" }, "Removing your AI key…"); });
+$("#ac-gen").addEventListener("click", () => {
+  const abc = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  $("#ac-create").pw.value = Array.from(crypto.getRandomValues(new Uint32Array(14)), (x) => abc[x % abc.length]).join("");
+});
+$("#ac-create").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const id = f.login.value.trim().toLowerCase();
+  if (!USER_RE.test(id)) { acMsg("Login names use lower-case letters, digits, - or _.", false); return; }
+  if (f.pw.value.length < 8) { acMsg("The initial password needs at least 8 characters.", false); return; }
+  accountRun("admin_create", { id, name: f.dname.value.trim(), new_password: f.pw.value }, `Creating the account “${esc(id)}”…`);
+  f.reset();
+});
+$("#ac-users").addEventListener("click", (e) => {
+  const b = e.target.closest(".ac-del");
+  if (!b) return;
+  const id = b.dataset.id;
+  if (prompt(`Delete “${id}” and ALL its data? This cannot be undone.\nType the login name to confirm:`) !== id) return;
+  accountRun("admin_delete", { id }, `Deleting the account “${esc(id)}”…`);
 });
 
 const CHAT_CHIPS = ["I cannot train today – what should I focus on?", "I want to do a long run today instead of the planned workout.",

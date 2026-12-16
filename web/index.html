@@ -30,7 +30,7 @@
       <div class="meta"><span id="updated"></span></div>
       <button class="btn ghost cmp-open" type="button" title="Compare any metrics over a custom time range">📈 Compare data</button>
       <button id="set-open" class="btn ghost" type="button" title="Training settings: weekly time, days, gym, events, goals">⚙ Settings</button>
-      <span id="who" class="who" title="Logged in"></span>
+      <button id="who" class="btn ghost who" type="button" title="Account: password, Garmin connection, AI key"></button>
       <button id="lock-btn" class="btn ghost" type="button" title="Log out">🔒</button>
     </header>
 
@@ -142,6 +142,55 @@
   <dialog id="zoom" class="modal">
     <div class="modal-h"><h2 id="zoom-title"></h2><button class="btn ghost modal-x" type="button" title="Close (Esc)">✕</button></div>
     <div class="modal-chart"><canvas id="chart-zoom"></canvas></div>
+  </dialog>
+
+  <dialog id="account" class="modal set-modal">
+    <div class="modal-h"><h2>Account</h2><span id="ac-who" class="muted small"></span><button class="btn ghost modal-x" type="button" title="Close (Esc)">✕</button></div>
+    <div class="set-form">
+      <p id="ac-intro" class="ac-note" hidden>Welcome! Set your own password first, then connect Garmin. The AI key is optional.</p>
+      <p id="ac-msg" class="ac-note" hidden></p>
+      <p id="ac-secret" class="muted small" hidden>This account uses repository secrets (password, Garmin tokens and AI key are set in GitHub).</p>
+      <form id="ac-pw" class="ac-self" autocomplete="on"><fieldset><legend>1 · Password</legend>
+        <p class="muted small">Your password encrypts your data, your Garmin sign-in and your AI key. Nobody else can read them, not even the admin. A forgotten password cannot be reset; the admin can only delete the account.</p>
+        <input type="text" name="username" autocomplete="username" hidden />
+        <div class="set-grid">
+          <label>Current password <input name="old" type="password" autocomplete="current-password" required /></label>
+          <label>New password <input name="new" type="password" minlength="8" autocomplete="new-password" required /></label>
+          <label>Repeat new password <input name="rep" type="password" minlength="8" autocomplete="new-password" required /></label>
+        </div>
+        <div class="ac-row"><button class="btn" type="submit">Change password</button></div>
+      </fieldset></form>
+      <form id="ac-garmin" class="ac-self" autocomplete="off"><fieldset><legend>2 · Garmin Connect</legend>
+        <p id="ac-g-status" class="ac-status"></p>
+        <p class="muted small">Your Garmin email and password are used once to sign in and are <b>never saved</b>. Only the resulting sign-in tokens are kept, encrypted with your password. Data syncs whenever you open the dashboard (about 2 minutes; the first sync loads 4 months and takes longer).</p>
+        <div id="ac-g-login" class="set-grid">
+          <label>Garmin email <input name="email" type="email" autocomplete="off" /></label>
+          <label>Garmin password <input name="password" type="password" autocomplete="off" /></label>
+        </div>
+        <div id="ac-g-mfa" class="set-grid" hidden>
+          <label>Security code from Garmin <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" /></label>
+        </div>
+        <div class="ac-row"><button id="ac-g-btn" class="btn" type="submit">Connect Garmin</button><button id="ac-g-restart" class="btn ghost" type="button" hidden>Start over</button></div>
+      </fieldset></form>
+      <form id="ac-ai" class="ac-self" autocomplete="off"><fieldset><legend>3 · AI coach (optional)</legend>
+        <p id="ac-ai-status" class="ac-status"></p>
+        <p class="muted small">Use your own free Google Gemini key: open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and click “Create API key”. It is stored encrypted with your password. Without a key the advice is rule-based. On the free tier Google may use the inputs to improve its products.</p>
+        <label>Gemini API key <input name="key" type="password" autocomplete="off" placeholder="AIza…" /></label>
+        <div class="ac-row"><button class="btn" type="submit">Save key</button><button id="ac-ai-rm" class="btn ghost" type="button">Remove key</button></div>
+      </fieldset></form>
+      <section id="ac-admin" hidden><fieldset><legend>Admin · Users</legend>
+        <p class="muted small">New accounts are self-service: hand over the login name and initial password. The user must change the password at first login, then connects Garmin and adds an AI key. Their data is encrypted with their password – you cannot read it, and it syncs only when they open the dashboard.</p>
+        <div id="ac-users" class="ac-users"></div>
+        <form id="ac-create" autocomplete="off">
+          <div class="set-grid">
+            <label>Login name <input name="login" pattern="[a-z0-9][a-z0-9_\-]{0,31}" maxlength="32" required placeholder="e.g. anna" /></label>
+            <label>Display name <input name="dname" maxlength="60" /></label>
+            <label>Initial password <span class="set-u"><input name="pw" minlength="8" required /><button id="ac-gen" type="button" class="set-fd">Generate</button></span></label>
+          </div>
+          <div class="ac-row"><button class="btn" type="submit">Create account</button></div>
+        </form>
+      </fieldset></section>
+    </div>
   </dialog>
 
   <dialog id="settings" class="modal set-modal">

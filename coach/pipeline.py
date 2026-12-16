@@ -12,7 +12,10 @@ Environment (per user):
     GARMIN_TOKEN_KEY     random secret encrypting the rotating Garmin tokens in data/<id>/garmin_tokens.enc
     GARMIN_TOKENS        initial token JSON from scripts/garmin_login.py (bootstrap)
     GARMIN_EMAIL / GARMIN_PASSWORD   optional fallback (fails if your account uses MFA)
+Self-service accounts (`locked: true`, created in the dashboard by the primary user) need no
+per-user secrets: their password arrives sealed for one run (--session-enc), see coach/accounts.py.
 Environment (shared):
+    SESSION_PRIVATE_KEY  RSA key (PEM) unsealing the dashboard's --session-enc payloads
     GEMINI_API_KEY       enables AI coaching via Google Gemini (free tier)
     ANTHROPIC_API_KEY    enables AI coaching via Anthropic Claude (paid)
                          without either key: rule-based fallback
@@ -24,13 +27,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 import logging
 import os
 import re
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -38,7 +42,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from . import ai, crypto, garmin_workout, metrics
+from . import accounts, ai, crypto, garmin_workout, metrics
 from . import settings as settings_mod
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -73,15 +77,33 @@ class User:
     id: str
     config: dict[str, Any]
     demo: bool = False
+    session: dict[str, Any] | None = field(default=None, repr=False)  # unsealed dashboard payload of this run
+
+    @property
+    def locked(self) -> bool:
+        """Self-service account: everything is encrypted with the user's own password, no repo secrets."""
+        return bool(self.config.get("locked"))
 
     def secret(self, name: str) -> str | None:
         """NAME_<ID> first; the primary user may also use the plain NAME (single-user setup)."""
+        if self.locked:
+            return None
         keys = [f"{name}_{self.id.upper().replace('-', '_')}"] + ([name] if self.config.get("primary") else [])
         return next((v for k in keys if (v := os.getenv(k))), None)
 
     @property
     def password(self) -> str | None:
+        if self.locked:
+            return (self.session or {}).get("password") or None
         return self.secret("DASHBOARD_PASSWORD")
+
+    @property
+    def token_key(self) -> str | None:
+        return self.password if self.locked else self.secret("GARMIN_TOKEN_KEY")
+
+    @property
+    def dir(self) -> Path:
+        return DATA_DIR / self.id
 
     @property
     def store_path(self) -> Path:
@@ -134,7 +156,7 @@ def record_outlook(store: dict[str, Any]) -> None:
 def garmin_client(user: User):
     from . import garmin
 
-    token_key = user.secret("GARMIN_TOKEN_KEY")
+    token_key = user.token_key
     tokens = None
     if token_key and user.tokens_path.exists():
         try:
@@ -150,7 +172,7 @@ def save_garmin_tokens(client, user: User) -> None:
     """Garmin rotates refresh tokens - persist the fresh ones for the next run."""
     from . import garmin
 
-    token_key = user.secret("GARMIN_TOKEN_KEY")
+    token_key = user.token_key
     if token_key:
         crypto.save_encrypted(user.tokens_path, garmin.export_tokens(client), token_key)
     else:
@@ -215,7 +237,7 @@ def run_coach(store: dict[str, Any], summary: dict[str, Any], config: dict[str, 
     provider = ai.select_provider(config)
     if not provider:
         return {**ai.fallback_coach(summary, today, "no GEMINI_API_KEY / ANTHROPIC_API_KEY"),
-                "ai_error": "No AI is configured (GEMINI_API_KEY / ANTHROPIC_API_KEY secret missing)."}
+                "ai_error": config.get("_no_ai_hint") or "No AI is configured (GEMINI_API_KEY / ANTHROPIC_API_KEY secret missing)."}
     try:
         return ai.ai_coach(ai.build_context(store, summary, config, today), config, provider)
     except Exception as exc:  # noqa: BLE001
@@ -235,7 +257,7 @@ def answer_chat(store: dict[str, Any], config: dict[str, Any], today: date, sent
     if not question:
         entry["error"] = "Empty question."
     elif not provider:
-        entry["error"] = "No AI is configured (GEMINI_API_KEY / ANTHROPIC_API_KEY)." if use_ai else "AI disabled for this run."
+        entry["error"] = (config.get("_no_ai_hint") or "No AI is configured (GEMINI_API_KEY / ANTHROPIC_API_KEY).") if use_ai else "AI disabled for this run."
     else:
         summary = store.get("summary") or metrics.build_summary(store, config, today)
         context = ai.build_context(store, summary, config, today)
@@ -265,13 +287,19 @@ def build_site(site_dir: Path, users: list[User]) -> None:
         html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
     index.write_text(html, encoding="utf-8")
     token, repo = os.getenv("DISPATCH_TOKEN"), os.getenv("GITHUB_REPOSITORY", "")
+    accounts.public_key_file(site_dir)
     for user in users:  # each user's data sits in u/<login>/, encrypted with their own password
         password = user.password
-        if not password or not user.store_path.exists():
+        if not user.store_path.exists() or not (password or user.locked):
             continue
         out = site_dir / "u" / user.id
         out.mkdir(parents=True, exist_ok=True)
         shutil.copy2(user.store_path, out / "store.enc")
+        if user.locked:  # already encrypted with the user's password (written when the account was created / changed)
+            dispatch_file = accounts.files(user.dir)["dispatch"]
+            if dispatch_file.exists() and not user.demo:
+                shutil.copy2(dispatch_file, out / "dispatch.enc")
+            continue
         # Lets the dashboard trigger the workflow (feeling, chat, Garmin). Only deployed to Pages, never committed.
         if token:
             (out / "dispatch.enc").write_text(json.dumps(crypto.encrypt_json({"token": token, "repo": repo}, password)))
@@ -287,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chat-enc", default="", help="chat question encrypted by the dashboard (answer only, no sync)")
     parser.add_argument("--garmin-enc", default="", help="workout encrypted by the dashboard: create + schedule it in Garmin")
     parser.add_argument("--settings-enc", default="", help="training settings encrypted by the dashboard (saved, then replanned)")
+    parser.add_argument("--session-enc", default="", help="sealed dashboard payload: password of a self-service account + action")
     parser.add_argument("--mood", type=int, choices=range(1, 6), help="self-rated mood 1 (awful) - 5 (great)")
     parser.add_argument("--no-ai", action="store_true", help="skip the AI, use rule-based advice")
     parser.add_argument("--no-sync", action="store_true", help="skip Garmin sync, recompute from stored data")
@@ -301,28 +330,40 @@ def main(argv: list[str] | None = None) -> int:
     if wanted and wanted not in {u.id for u in users}:
         log.error("Unknown user %r - add config/users/%s.yaml", wanted, wanted)
         return 2
-    personal = any(x.strip() for x in (args.note, args.note_enc, args.chat_enc, args.garmin_enc, args.settings_enc)) or args.mood
+    personal = any(x.strip() for x in (args.note, args.note_enc, args.chat_enc, args.garmin_enc, args.settings_enc,
+                                       args.session_enc)) or args.mood
     if personal and not wanted and len(users) > 1:
         log.error("--user is required for notes, mood, chat and Garmin requests")
         return 2
     targets = [u for u in users if u.id == wanted or not wanted]
+    if args.session_enc.strip() and (code := attach_session(targets[0], args.session_enc)):
+        return code
     done, failed = 0, []
     for user in targets:
         if not user.password:
-            log.warning("Skipping %s: secret DASHBOARD_PASSWORD_%s is not set", user.id, user.id.upper())
+            if user.locked:
+                log.info("Skipping %s: self-service account, syncs when the user opens the dashboard", user.id)
+            else:
+                log.warning("Skipping %s: secret DASHBOARD_PASSWORD_%s is not set", user.id, user.id.upper())
             continue
         try:
-            code = run_user(user, args)
+            with accounts.ai_env(user.locked, user.dir, user.password):
+                code = run_user(user, args)
+            if user.locked and not code and not args.demo and user.store_path.exists():
+                accounts.refresh_dispatch(user.dir, user.password, os.getenv("DISPATCH_TOKEN"), os.getenv("GITHUB_REPOSITORY", ""))
         except Exception:  # noqa: BLE001 - one user's failure must not block the others
             log.exception("Pipeline failed for %s", user.id)
             code = 1
         done += 1
         if code:
             failed.append(user.id)
-    if not done:
+    if not done and not (not wanted and any(u.locked for u in users)):
         log.error("No user processed - is DASHBOARD_PASSWORD (or DASHBOARD_PASSWORD_<USER>) set?")
         return 2
     if args.site:
+        # Re-read the user list: an admin run may have created or deleted an account.
+        sessions = {u.id: u.session for u in users}
+        users = [User(u, load_config(u), args.demo, sessions.get(u)) for u in list_users()]
         build_site(args.site, users)
         log.info("Built site in %s", args.site)
     if failed:
@@ -331,20 +372,112 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def attach_session(user: User, raw: str) -> int:
+    """Unseal the dashboard payload (password + optional account action) for the one requested user."""
+    pem = os.getenv("SESSION_PRIVATE_KEY")
+    if not pem:
+        log.error("SESSION_PRIVATE_KEY is not set - cannot open the dashboard's sealed request")
+        return 2
+    try:
+        sess = crypto.open_sealed(json.loads(raw), pem)
+    except Exception as exc:  # noqa: BLE001
+        log.error("Could not open the sealed request: %s", type(exc).__name__)
+        return 2
+    if not isinstance(sess, dict) or sess.get("user") != user.id:
+        log.error("The sealed request is not for user %s", user.id)
+        return 2
+    accounts.mask(sess)
+    if not user.locked:  # secret-based account (admin): the typed password must match the secret
+        expected = user.secret("DASHBOARD_PASSWORD") or ""
+        if not (expected and hmac.compare_digest(str(sess.get("password") or ""), expected)):
+            log.error("Wrong password in the sealed request for %s", user.id)
+            return 2
+    user.session = sess
+    return 0
+
+
+def account_action(user: User, store: dict[str, Any], sess: dict[str, Any]) -> bool:
+    """Handle an account action of the sealed request. Returns True when a Garmin sync should follow."""
+    action, account, sync_after = sess.get("action"), store.setdefault("account", {}), False
+    try:
+        if action in ("admin_create", "admin_delete"):
+            if not user.config.get("primary"):
+                raise ValueError("Only the admin can manage accounts.")
+            if action == "admin_create":
+                msg = accounts.create_account(CONFIG_DIR, DATA_DIR, sess.get("id"), sess.get("name"), sess.get("new_password"),
+                                              timezone=(user.config.get("coach") or {}).get("timezone"),
+                                              token=os.getenv("DISPATCH_TOKEN"), repo=os.getenv("GITHUB_REPOSITORY", ""))
+            else:
+                msg = accounts.delete_account(CONFIG_DIR, DATA_DIR, sess.get("id"))
+        elif not user.locked:
+            raise ValueError("This account is managed with repository secrets.")
+        elif action == "password":
+            msg = accounts.change_password(user.dir, user.password, sess.get("new_password"), store)
+            user.session["password"] = sess["new_password"]
+        elif action == "ai_key":
+            msg = accounts.set_ai_key(user.dir, user.password, sess.get("gemini_key"))
+            account["ai_key"] = bool(str(sess.get("gemini_key") or "").strip())
+        else:
+            status = (accounts.garmin_connect(user.dir, user.password, sess.get("garmin_email"), sess.get("garmin_password"))
+                      if action == "garmin" else accounts.garmin_mfa(user.dir, user.password, sess.get("mfa_code")))
+            account["garmin"] = status
+            msg, sync_after = status["message"], status["status"] == "ok"
+            if not sync_after:
+                account["last"] = {"action": action, "ok": status["status"] == "needs_mfa", "message": msg, "at": accounts.now_iso()}
+                return False
+        account["last"] = {"action": action, "ok": True, "message": msg, "at": accounts.now_iso()}
+    except ValueError as exc:
+        account["last"] = {"action": action, "ok": False, "message": str(exc), "at": accounts.now_iso()}
+    log.info("Account action %s: %s", action, account["last"]["message"])
+    return sync_after
+
+
 def run_user(user: User, args: argparse.Namespace) -> int:
     password, config, store_path = user.password, user.config, user.store_path
     today = date.fromisoformat(args.today) if args.today else local_today(config)
     log.info("== %s ==", user.id)
+    sess = user.session or {}
 
     if args.demo:
         from . import demo
 
         store = demo.generate(today=today)
     else:
-        store = crypto.load_encrypted(store_path, password, default={}) or {}
+        try:
+            store = crypto.load_encrypted(store_path, password, default={}) or {}
+        except Exception:  # noqa: BLE001
+            log.error("Could not decrypt the data of %s (wrong password?)", user.id)
+            return 1
+    account = store.setdefault("account", {})
+    account.update(locked=user.locked, admin=bool(config.get("primary")))
+    if user.locked and not args.demo:
+        account["ai_key"] = bool(accounts.load_keys(user.dir, password).get("gemini"))
+    if config.get("primary"):
+        store["accounts"] = accounts.list_accounts(CONFIG_DIR)
+    if sess.get("action") in accounts.ACTIONS:
+        if not account_action(user, store, sess):
+            password = user.password  # changed by a password action
+            if config.get("primary"):
+                store["accounts"] = accounts.list_accounts(CONFIG_DIR)
+            store["updated_at"] = accounts.now_iso()
+            if not args.demo:
+                crypto.save_encrypted(store_path, store, password)
+            return 0
+    if not args.demo:
         quick = args.chat_enc.strip() or args.garmin_enc.strip() or args.settings_enc.strip()
         if not args.no_sync and not quick:  # answered from stored data
-            sync_garmin(store, args.days, today, user)
+            if not user.locked:
+                sync_garmin(store, args.days, today, user)
+            elif not user.tokens_path.exists():
+                log.info("%s has not connected Garmin yet - no sync", user.id)
+            else:
+                try:
+                    sync_garmin(store, args.days, today, user)
+                    account["garmin"] = {**(account.get("garmin") or {}), "status": "ok", "synced_at": accounts.now_iso()}
+                except Exception as exc:  # noqa: BLE001 - keep the stored data; the dashboard asks to reconnect
+                    log.warning("Garmin sync failed for %s: %s", user.id, type(exc).__name__)
+                    account["garmin"] = {"status": "error", "at": accounts.now_iso(),
+                                         "message": "Garmin sync failed – the sign-in may have expired. Connect Garmin again."}
 
     if args.settings_enc.strip():
         try:
@@ -354,6 +487,8 @@ def run_user(user: User, args: argparse.Namespace) -> int:
             log.error("Could not decrypt the settings: %s", exc)
             return 1
     config = settings_mod.effective_config(config, store.get("settings"))
+    if user.locked and not os.getenv("GEMINI_API_KEY"):
+        config["_no_ai_hint"] = accounts.NO_AI_HINT
 
     note, mood, fuel = args.note.strip(), args.mood, {}
     if args.note_enc.strip():

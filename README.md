@@ -69,9 +69,9 @@ that never reaches the browser.
 The workflow is capped at 45 minutes (40 for the sync/coach step, which handles every user in the daily
 run); the AI gets a 12-minute budget per user (150 s per request) and otherwise the rule-based coach is used.
 
-### Users
+### Users (admin-managed secrets)
 
-Every user has a login name, their own password, Garmin account, goals and encrypted data:
+Alternative to self-service accounts below. Every user has a login name, their own password, Garmin account, goals and encrypted data:
 
 | What | Where |
 |---|---|
@@ -95,6 +95,32 @@ Then she logs in with `anna` and her password. The daily run processes all users
 user's failure does not block the others. Dashboard requests (feeling, chat, Send to Garmin) only process
 the logged-in user. Note: every user's dashboard receives the shared `DISPATCH_TOKEN` (encrypted with their
 own password), so every user can start workflow runs, but nobody can decrypt another user's data.
+
+### Self-service accounts (recommended)
+
+The admin (the `primary` user) creates accounts in the dashboard; the users enter their own Garmin login
+and Gemini key. **Nothing of theirs is stored as a repository secret and you never see it in plain text.**
+
+1. One-time: create the key that protects the browser → workflow transfer (never written to disk):
+   ```powershell
+   .\.venv\Scripts\python -c "from coach import crypto; print(crypto.new_private_key_pem())" | gh secret set SESSION_PRIVATE_KEY -R <you>/endurance-coach
+   ```
+   Then run the workflow once (publishes the public part as `session-key.json`).
+2. Admin: dashboard → 👤 (your name, top right) → **Admin · Users** → login name, display name,
+   initial password (*Generate*) → *Create account*. Hand over login name + initial password.
+3. User: logs in → must set a new password → **Connect Garmin** (email + password, then the MFA code if
+   asked) → optionally adds a free **Gemini API key** (aistudio.google.com) for AI coaching; without one
+   the rule-based coach is used. Everything can be changed later via 👤.
+
+How it works: the browser encrypts the request (password, Garmin login, key) with the workflow's public key
+(RSA-OAEP + AES-GCM), so workflow inputs and logs only show ciphertext. The workflow stores Garmin tokens,
+the AI key and all data **encrypted with the user's password** (`data/<login>/*.enc`). Limits:
+
+- No 01:00 sync for these accounts (the password is needed): the dashboard syncs when they open it (every 2 h at most).
+- A forgotten password cannot be reset – delete the account (👤 → Admin) and create it again.
+- You control the workflow code, so this protects against reading stored data and logs, not against a
+  deliberately modified workflow.
+- Delete removes the profile and all data of the account; the primary account cannot be deleted.
 
 ## Daily use
 

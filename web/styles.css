@@ -658,3 +658,16 @@ html.scroll-lock, html.scroll-lock body { overflow: hidden; overscroll-behavior:
   .set-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .set-grid label:has(.set-fd) { grid-column: 1 / -1; }
 }
+
+/* ---------- account dialog ---------- */
+.ac-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.ac-note { padding: 8px 12px; border-radius: var(--r); border: 1px solid var(--accent); background: rgba(76, 194, 255, .08); font-size: .86rem; margin: 0; }
+.ac-note.ac-err { border-color: #ff6b6b; background: rgba(255, 98, 98, .1); }
+.ac-status { font-size: .84rem; font-weight: 600; }
+.ac-status.ac-ok { color: var(--good, #3ecf7a); }
+.ac-status.ac-warn { color: #f0b445; }
+.ac-users { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.ac-u { display: grid; grid-template-columns: minmax(70px, auto) 1fr auto auto; gap: 10px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r); font-size: .84rem; }
+.ac-u .ac-del { padding: 3px 9px; font-size: .74rem; }
+button.who { padding: 6px 8px; font-size: .8rem; }
+#account[data-forced="1"] .modal-x { display: none; }
