@@ -16,6 +16,7 @@ import base64
 import json
 import logging
 import os
+import re
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -324,14 +325,42 @@ def compose(store: dict[str, Any], summary: dict[str, Any], coach: dict[str, Any
     return msgs
 
 
+READY = {  # generic texts only: the workflow passes login and kind, never health data
+    "coach": ("✅ Coach updated", "New data and today's advice are ready."),
+    "fallback": ("⚠️ Data updated, AI unavailable", "New data is ready; the advice is rule-based this time."),
+    "settings": ("⚙️ Settings saved", "Your plan is updated with the new settings."),
+    "chat": ("💬 The coach answered", "Open the dashboard to read the answer."),
+    "garmin": ("⌚ Workout is in Garmin", "Sync your watch to get it."),
+    "garmin-error": ("⌚ Garmin workout failed", "Open the dashboard for details."),
+    "failed": ("❌ Update failed", "The run did not finish - open the dashboard for details."),
+}
+
+
+def send_ready(data_dir: Path, ready: str) -> dict[str, int] | None:
+    """Push "new data ready" for '<login>:<kind>' after a dashboard-triggered run is deployed."""
+    login, _, kind = ready.strip().partition(":")
+    if kind not in READY or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", login) or not (data_dir / login).is_dir():
+        log.info("No ready message for %r", ready)
+        return None
+    title, body = READY[kind]
+    res = send_all(data_dir / login, [{"title": title, "body": body, "url": "./", "tag": "ready"}])
+    log.info("Ready push %s (%s): %d sent", login, kind, res["sent"])
+    return res
+
+
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
+    if args[:1] == ["--ready"] and len(args) == 2:
+        logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+        send_ready(Path(__file__).resolve().parent.parent / "data", args[1])
+        return 0
     if args[:1] == ["--new-key"]:
         pem = new_vapid_pem()
         print(pem.strip())
         print(f"\npublic key: {vapid_public_key(pem)}", file=sys.stderr)
         return 0
-    print("usage: python -m coach.notify --new-key   # prints a new VAPID_PRIVATE_KEY", file=sys.stderr)
+    print("usage: python -m coach.notify --new-key          # prints a new VAPID_PRIVATE_KEY\n"
+          "       python -m coach.notify --ready LOGIN:KIND   # push 'new data ready' (workflow deploy job)", file=sys.stderr)
     return 2
 
 

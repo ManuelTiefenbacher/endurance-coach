@@ -78,6 +78,8 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 45   # hard stop; each user's AI step has its own budget before falling back
+    outputs:
+      ready: ${{ steps.pipeline.outputs.ready }}   # "<login>:<kind>" of a dashboard request, pushed after deploy
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,6 +93,7 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Sync Garmin, compute metrics, ask the coach
+        id: pipeline
         timeout-minutes: 40   # all users in the daily run; a dashboard request processes one user
         env:
           # Primary user (manuel). Every further user needs their three suffixed secrets listed here, e.g.
@@ -150,6 +153,14 @@ jobs:
           git diff --cached --quiet || git commit -m "data: ${USER_ID:-${{ github.event.schedule == '7 * * * *' && 'daily run' || 'daily' }}} sync $(date -u +%F)"
           git pull --rebase --quiet && git push
 
+      - name: Push "update failed" to the user's phone
+        if: ${{ failure() && inputs.user != '' && inputs.request != 'deploy' && !inputs.push_enc }}
+        env:
+          SESSION_PRIVATE_KEY: ${{ secrets.SESSION_PRIVATE_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python -m coach.notify --ready "${{ inputs.user }}:failed" || true
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -166,3 +177,25 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+      # Dashboard request done and live: push "new data ready" (only users with notifications on).
+      - if: ${{ needs.build.outputs.ready != '' && inputs.request != 'deploy' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          sparse-checkout: |
+            coach
+            data
+      - if: ${{ needs.build.outputs.ready != '' && inputs.request != 'deploy' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Push "new data ready"
+        if: ${{ needs.build.outputs.ready != '' && inputs.request != 'deploy' }}
+        env:
+          SESSION_PRIVATE_KEY: ${{ secrets.SESSION_PRIVATE_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          READY: ${{ needs.build.outputs.ready }}
+        run: |
+          pip install -q "pywebpush>=2.0,<3" cryptography
+          python -m coach.notify --ready "$READY" || true

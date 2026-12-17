@@ -269,7 +269,9 @@ send messages to your phone. No email is used. Without the secret, the notificat
   for triathlons; *Send to Garmin* creates two workouts (bike + run) on the same day.
 - **🔔 Push notifications** (Settings → *Notifications*, per device): today's focus in the morning (or after your
   daily run), injury-risk warnings, race predictor changes and a weekly summary on Mondays. Sent only between 07:00 and 21:30
-  your time; each message at most once. **iPhone** (iOS 16.4+): Safari → Share → *Add to Home Screen*, open the
+  your time; each message at most once. When a run you started from the dashboard (note, settings, chat, Garmin
+  workout, sync) is finished and live, you get *Coach updated* / *The coach answered* / *Workout is in Garmin* (or
+  *Update failed*) at any time of day; these messages only contain generic text. **iPhone** (iOS 16.4+): Safari → Share → *Add to Home Screen*, open the
   app from the home screen, log in, then turn notifications on. **Android**: Chrome directly (installing is optional).
 
 ## Local development

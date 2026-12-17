@@ -1044,3 +1044,25 @@ def test_vapid_subject_is_accepted_by_py_vapid(monkeypatch):
     from coach import notify
     monkeypatch.setenv("GITHUB_REPOSITORY", "Me/endurance-coach")
     assert _check_sub(notify._subject())
+
+
+def test_ready_push_after_triggered_run(tmp_path, monkeypatch):
+    from coach import notify, pipeline
+    (tmp_path / "anna-1").mkdir()
+    sent = []
+    monkeypatch.setattr(notify, "send_all", lambda d, msgs: sent.append((d.name, msgs[0]["title"])) or {"sent": 1})
+    assert notify.send_ready(tmp_path, "anna-1:chat") == {"sent": 1}
+    assert sent == [("anna-1", "💬 The coach answered")]
+    assert notify.send_ready(tmp_path, "anna-1:bogus") is None
+    assert notify.send_ready(tmp_path, "../x:chat") is None and len(sent) == 1
+
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    user = pipeline.User("anna-1", {}, False)
+    user.outcome = "coach"
+    monkeypatch.setattr(notify, "devices", lambda d: 0)
+    pipeline.report_ready(user)
+    assert not out.exists()  # no phone subscribed: the deploy job skips the push
+    monkeypatch.setattr(notify, "devices", lambda d: 1)
+    pipeline.report_ready(user)
+    assert out.read_text() == "ready=anna-1:coach\n"

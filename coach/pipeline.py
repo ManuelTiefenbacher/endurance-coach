@@ -79,6 +79,7 @@ class User:
     demo: bool = False
     session: dict[str, Any] | None = field(default=None, repr=False)  # unsealed dashboard payload of this run
     scheduled: bool = False  # this run is the user's daily run (sends "today's focus")
+    outcome: str = ""  # what a dashboard-triggered run produced (push "new data ready" after deploy)
 
     @property
     def locked(self) -> bool:
@@ -374,6 +375,8 @@ def main(argv: list[str] | None = None) -> int:
         done += 1
         if code:
             failed.append(user.id)
+        elif user.outcome and wanted and not args.scheduled and not args.demo:
+            report_ready(user)
     if not done and not (not wanted and any(u.locked for u in users)) and not args.scheduled:
         log.error("No user processed - is DASHBOARD_PASSWORD (or DASHBOARD_PASSWORD_<USER>) set?")
         return 2
@@ -389,6 +392,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::Pipeline failed for: {', '.join(failed)}")
         return 1 if wanted or len(failed) == done else 0
     return 0
+
+
+def report_ready(user: User) -> None:
+    """Tell the workflow's deploy job to push "new data ready" once the site is live (login and kind only)."""
+    out = os.getenv("GITHUB_OUTPUT")
+    if out and notify.devices(user.dir):
+        with open(out, "a", encoding="utf-8") as fh:
+            fh.write(f"ready={user.id}:{user.outcome}\n")
 
 
 def from_data(store: dict[str, Any], config: dict[str, Any], today: date) -> dict[str, Any]:
@@ -589,6 +600,7 @@ def run_user(user: User, args: argparse.Namespace) -> int:
             return 1
         entry = send_to_garmin(store, today, sent, user=user)
         log.info("Workout sent to Garmin: id %s on %s (error: %s)", entry["workout_id"], entry["date"], entry["error"])
+        user.outcome = "garmin-error" if entry["error"] else "garmin"
         store["updated_at"] = entry["at"]
         crypto.save_encrypted(store_path, store, password)
         return 0
@@ -616,6 +628,7 @@ def run_user(user: User, args: argparse.Namespace) -> int:
             return 1
         entry = answer_chat(store, config, today, sent, use_ai=not args.no_ai)
         log.info("Chat answered (source: %s, error: %s)", entry["source"], entry["error"])
+        user.outcome = "chat"
         store["updated_at"] = entry["at"]
         crypto.save_encrypted(store_path, store, password)
         return 0
@@ -654,6 +667,10 @@ def run_user(user: User, args: argparse.Namespace) -> int:
 
     crypto.save_encrypted(store_path, store, password)
     log.info("Saved %s (coach source: %s)", store_path.name, result.get("source"))
+    if args.settings_enc.strip():
+        user.outcome = "settings"
+    else:
+        user.outcome = "fallback" if (store.get("coach") or {}).get("source") == "fallback" and not args.no_ai else "coach"
     return 0
 
 
