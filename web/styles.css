@@ -724,3 +724,5 @@ button.who { padding: 6px 8px; font-size: .8rem; }
 .pr-lev ol { margin: 6px 0 0; padding-left: 18px; font-size: .88rem; }
 .pr-lev li { margin: 4px 0; }
 .pr-row .pr-big { font-size: 1.45rem; }
+.pr-gap { margin: 2px 0 6px; }
+.pr .chart.sm { margin: 6px 0; }

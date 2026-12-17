@@ -52,7 +52,7 @@ const GLOSSARY = {
     "https://help.trainingpeaks.com/hc/en-us/articles/204071764-Form-TSB"],
   pmc: ["Performance Management Chart: fitness (CTL), fatigue (ATL) and form (TSB) built from daily training load (TSS-like). The standard model for planning build and taper.",
     "https://www.trainingpeaks.com/learn/articles/what-is-the-performance-management-chart/"],
-  predictor: ["Finish time with your fitness today: the median of independent estimates – your best recent hard run scaled with the Riegel formula, your threshold pace and Garmin's race prediction. Marathons get a penalty if long runs or weekly distance are still short. 70.3 = swim from critical swim speed + bike from FTP (physics model) + half marathon off the bike + transitions. Race day = today's time minus the typical progress of the weeks left (about 0.35 % per week for 12 weeks, then 0.15 %, max 7 %); long-run and volume penalties are assumed built away with 8+ weeks left. The on track / behind verdict (also on the race cards) uses race day: within ±2 % of the goal = on track.",
+  predictor: ["Finish time with your fitness today: the median of independent estimates – your best recent hard run scaled with the Riegel formula, your threshold pace and Garmin's race prediction. Marathons get a penalty if long runs or weekly distance are still short. 70.3 = swim from critical swim speed + bike from FTP (physics model) + half marathon off the bike + transitions. Race day = today's time minus the typical progress of the weeks left (about 0.35 % per week for 12 weeks, then 0.15 %, max 7 %); long-run and volume penalties are assumed built away with 8+ weeks left. Perfect training (every session as planned, recovery on point) ≈ 0.55 % per week, then 0.25 %, max 11 % – the realistic ceiling. The on track / behind verdict (also on the race cards) uses race day with typical progress: within ±2 % of the goal = on track.",
     "https://en.wikipedia.org/wiki/Peter_Riegel"],
   injury: ["Script checks for common causes of running overuse injuries: weekly running distance rising > 30 %, load ratio (ATL/CTL) > 1.3, one long run taking > 40 % of the week, a long run growing > 20 %, and shoes past ~800 km.",
     "https://doi.org/10.1136/bjsports-2015-095788"],
@@ -546,7 +546,7 @@ function render(data) {
   $("#ol-more")?.addEventListener("toggle", (e) => { if (e.target.open && window.Chart) trend(); });
   lazy["sec-coach"] = () => safe("form chart", () => renderFormChart(s));
   lazy["sec-data"] = () => safe("charts", () => renderCharts(s, daily, data));
-  lazy["sec-event"] = () => { safe("projection chart", () => renderProjectionChart(s)); safe("prediction trend", () => renderPredTrend(data)); safe("season chart", () => renderSeason(s.season)); if ($("#ol-more")?.open) trend(); };
+  lazy["sec-event"] = () => { safe("projection chart", () => renderProjectionChart(s)); safe("predictor charts", () => renderPredictorCharts(s.predictor)); safe("prediction trend", () => renderPredTrend(data)); safe("season chart", () => renderSeason(s.season)); if ($("#ol-more")?.open) trend(); };
   const draw = () => Object.entries(lazy).forEach(([id, fn]) => $(`#${id}`)?.open && fn());
   window.Chart ? draw() : window.addEventListener("load", draw);
 }
@@ -1866,7 +1866,7 @@ function renderPredictor(preds) {
   el.hidden = !preds?.length;
   if (el.hidden) return;
   el.innerHTML = `<h2>Race predictor <i data-term="predictor"></i> <span class="hint">today's fitness → race day</span> <b data-src="script"></b></h2>
-    <div class="pr-list">${preds.map((p) => {
+    <div class="pr-list">${preds.map((p, i) => {
       const [lbl, cls] = PRED_META[p.status] || ["no goal set", ""];
       const tr = (p.trend || []).map((x) => x.s);
       const delta = tr.length > 1 ? tr.at(-1) - tr[0] : null;
@@ -1877,6 +1877,10 @@ function renderPredictor(preds) {
           ${p.race_day ? `<div><span class="muted small">Race day <span title="with ${p.gain_pct} % typical progress from the training left">(+${p.gain_pct} % progress)</span></span><span class="pr-big">${esc(p.race_day)}</span>${p.goal ? `<span class="small ${p.race_diff_s > 0 ? "neg" : "pos"}">${p.race_diff_s > 0 ? "+" : "−"}${fmtS(p.race_diff_s)} (${p.race_diff_pct > 0 ? "+" : ""}${p.race_diff_pct} %)</span>` : ""}</div>` : ""}
           ${p.goal ? `<div><span class="muted small">Goal</span><span class="pr-mid">${esc(p.goal)}</span>${p.needed_pct > 0 ? `<span class="small muted">needs ${p.needed_pct} % faster</span>` : ""}</div>` : ""}
         </div>
+        ${p.goal && p.race_day ? `<div class="pr-gap small">${p.race_diff_s > 0
+          ? `<span class="neg">Still missing <b>${fmtS(p.race_diff_s)}</b> with typical progress</span>`
+          : `<span class="pos">Buffer <b>${fmtS(p.race_diff_s)}</b> with typical progress</span>`}${p.best ? ` · <span>Perfect training <b>${esc(p.best)}</b> <span class="${p.best_diff_s > 0 ? "neg" : "pos"}">(${p.best_diff_s > 0 ? "+" : "−"}${fmtS(p.best_diff_s)} vs goal)</span></span>` : ""}</div>` : ""}
+        ${(p.curve || []).length > 1 ? `<div class="chart sm"><canvas id="chart-pr-${i}"></canvas></div>` : ""}
         ${p.pace_per_km ? `<div class="small">Pace ${esc(p.pace_per_km)} /km${p.goal_pace_per_km ? ` · goal pace ${esc(p.goal_pace_per_km)} /km` : ""}</div>` : ""}
         ${(p.splits || []).length ? `<div class="pr-splits">${p.splits.map((x) => `<span><i>${esc(x.leg)}</i> ${esc(x.time)}</span>`).join("")}</div>` : ""}
         ${tr.length > 1 ? `<div class="pr-trend">${spark(tr)}<span class="small ${delta < 0 ? "pos" : delta > 0 ? "neg" : ""}">${delta < 0 ? "▲ faster" : delta > 0 ? "▼ slower" : "="} ${fmtS(delta)} since ${dateLabel(p.trend[0].date)}</span></div>` : ""}
@@ -1885,6 +1889,32 @@ function renderPredictor(preds) {
       </div>`;
     }).join("")}</div>`;
   el.querySelectorAll("[data-src]").forEach((x) => { x.outerHTML = src(x.dataset.src); });
+}
+
+function renderPredictorCharts(preds) {
+  (preds || []).forEach((p, i) => {
+    if (!$(`#chart-pr-${i}`) || !(p.curve || []).length) return;
+    const past = (p.trend || []).filter((x) => x.date < p.curve[0].date);
+    const dates = [...past.map((x) => x.date), ...p.curve.map((x) => x.date)];
+    const n = past.length, at = (k) => dates.map((_, j) => (j >= n ? p.curve[j - n][k] : null));
+    const pastSeries = dates.map((_, j) => (j < n ? past[j].s : j === n ? p.curve[0].typical_s : null));
+    chart(`chart-pr-${i}`, {
+      type: "line",
+      data: {
+        labels: dates.map(dateLabel),
+        datasets: [
+          ...(n ? [{ label: "Predicted (past)", data: pastSeries, borderColor: COLORS.muted, spanGaps: true, tension: .3, noLabel: true }] : []),
+          { label: "Typical progress", data: at("typical_s"), borderColor: COLORS.run, borderDash: [5, 4], borderWidth: 2, tension: .3 },
+          { label: "Perfect training", data: at("perfect_s"), borderColor: COLORS.green, borderDash: [2, 3], borderWidth: 2, tension: .3 },
+          ...(p.goal_s ? [{ label: `Goal ${p.goal}`, data: dates.map(() => p.goal_s), borderColor: COLORS.amber, borderWidth: 1.2, noLabel: true }] : []),
+        ],
+      },
+      options: {
+        scales: { x: { ticks }, y: { reverse: true, ticks: { callback: (v) => fmtSec(v), stepSize: 300 }, title: { display: true, text: "finish time (faster ↑)" } } },
+        plugins: { valueLabels: { fmt: (v) => fmtSec(v) }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmtSec(c.parsed.y)}${p.goal_s && !/^Goal/.test(c.dataset.label) ? ` (${c.parsed.y > p.goal_s ? "+" : "−"}${fmtSec(Math.abs(c.parsed.y - p.goal_s))} vs goal)` : ""}` } } },
+      },
+    });
+  });
 }
 
 const PROJ_META = { on_target: ["fresh on race day", "ad-good"], too_tired: ["too tired on race day", "ad-bad"], too_fresh: ["too fresh – fitness lost", "ad-warn"] };

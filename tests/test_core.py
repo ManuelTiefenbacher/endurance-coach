@@ -1088,3 +1088,18 @@ def test_race_day_verdict_is_shared_and_levers_explain_the_gap():
     empty = {"race_outlook": []}
     insights.align_outlook(empty, [p])
     assert empty["race_outlook"][0]["key_focus"] == p["levers"][0]["step"]
+
+
+def test_perfect_training_curve_ends_at_race_day_and_beats_typical():
+    from datetime import timedelta
+    from coach import insights
+    today = date(2026, 12, 1)
+    acts = [_run(today - timedelta(days=d), 10, 5.0, 150, d) for d in range(1, 29, 3)]
+    ev = {"name": "M", "date": "2027-04-18", "days_out": 138, "sport": "run", "distance": "marathon", "goal_time": "2:50:00"}
+    (p,) = insights.race_predictor([ev], acts, {"run": {"threshold_pace": "4:30"}}, {}, today)
+    c = p["curve"]
+    assert c[0]["date"] == today.isoformat() and c[-1]["date"] == ev["date"]
+    assert c[-1]["typical_s"] == p["race_day_s"] and c[-1]["perfect_s"] == p["best_s"] < p["race_day_s"]
+    assert all(a["typical_s"] >= b["typical_s"] for a, b in zip(c, c[1:]))  # only gets faster
+    assert p["best_s"] >= p["predicted_s"] * (1 - insights.PERFECT["max"] / 100) - 1
+    assert "out of reach" in p["levers"][-1]["step"]  # 2:50 is beyond even perfect training

@@ -257,6 +257,9 @@ send messages to your phone. No email is used. Without the secret, the notificat
   predictor, a Riegel formula over your best recent efforts and your threshold pace/power (triathlons: swim from
   CSS, bike from FTP, run with a fatigue factor plus transitions) - with today's time, a **race-day** time (typical
   progress of the weeks left: ~0.35 %/week for 12 weeks, then 0.15 %/week, at most 7 %), the gap to your goal and the trend.
+  It also shows what is **still missing** (or your buffer) and the **perfect-training** time (every session as planned,
+  recovery on point: ~0.55 %/week, then 0.25 %/week, at most 11 %) - the ceiling for this season. A chart shows your past
+  predictions and both projections week by week until race day against the goal.
   The race-day time decides *ahead / on track / behind* (±2 %), and the race cards (Events) use the same verdict and range.
   **How to get back on track** (or *stay on track*) lists concrete steps with numbers and dates: threshold pace needed,
   long-run and weekly distance build-up, goal-pace work, the triathlon leg that saves the most time, plan consistency

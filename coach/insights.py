@@ -16,6 +16,9 @@ RACE_TSB = (5, 25)  # race-morning form (TSB) target
 TAPER_INTENSITY = 1.15  # a taper keeps the intensity: load per hour rises while the hours drop
 # Typical race-time gain from consistent training: ~0.35 %/week for the first 12 weeks, then 0.15 %/week, max 7 %.
 GAIN_FAST, GAIN_SLOW, GAIN_FAST_WEEKS, GAIN_MAX = 0.35, 0.15, 12, 7.0
+# Perfect training (every session done as planned, sleep/fuel on point, no setbacks): upper end of what athletes gain.
+PERFECT = {"fast": 0.55, "slow": 0.25, "max": 11.0}
+TYPICAL = {"fast": GAIN_FAST, "slow": GAIN_SLOW, "max": GAIN_MAX}
 SHOE_WARN, SHOE_LIMIT = 0.75, 800  # warn at 75 % of the shoe's life (600 of 800 km)
 
 
@@ -78,10 +81,31 @@ def run_estimates(acts: list[dict], zones: dict[str, Any], preds: dict[str, Any]
     return out
 
 
-def expected_gain_pct(days_out: int) -> float:
-    """Race-time improvement to expect from today until race day if the plan is trained (taper week excluded)."""
-    w = max(0.0, days_out / 7 - 1)
-    return round(min(GAIN_MAX, GAIN_FAST * min(w, GAIN_FAST_WEEKS) + GAIN_SLOW * max(0.0, w - GAIN_FAST_WEEKS)), 1)
+def expected_gain_pct(days_out: int, rates: dict[str, float] = TYPICAL, days: int | None = None) -> float:
+    """Race-time improvement from today to `days` (default: race day) if the plan is trained (taper week gains nothing)."""
+    w = max(0.0, min(days if days is not None else days_out, days_out - 7) / 7)
+    return round(min(rates["max"], rates["fast"] * min(w, GAIN_FAST_WEEKS) + rates["slow"] * max(0.0, w - GAIN_FAST_WEEKS)), 1)
+
+
+def projected_s(pred_s: float, factor: float, days: int, days_out: int, rates: dict[str, float] = TYPICAL) -> float:
+    """Finish time after `days` of training: long-run / volume penalty built away over 8 weeks, plus the fitness gain.
+    Building long runs / volume is part of the gain, so the total improvement is capped at the rate's maximum."""
+    def gain(d: int) -> float:  # uncapped improvement as a fraction of today's time
+        return 1 - 1 / (1 + (factor - 1) * min(1.0, d / 56)) * (1 - expected_gain_pct(days_out, rates, d) / 100)
+    total = gain(days_out)
+    scale = min(1.0, rates["max"] / 100 / total) if total > 0 else 1.0  # cap reached on race day, not before
+    return pred_s * (1 - gain(min(days, days_out)) * scale)
+
+
+def projection_curve(pred_s: float, factor: float, days_out: int, today: date) -> list[dict[str, Any]]:
+    """Weekly points today → race day: typical progress and perfect training."""
+    pts, d = [], 0
+    while True:
+        pts.append({"date": (today + timedelta(days=d)).isoformat(), "typical_s": round(projected_s(pred_s, factor, d, days_out)),
+                    "perfect_s": round(projected_s(pred_s, factor, d, days_out, PERFECT))})
+        if d >= days_out:
+            return pts
+        d = min(d + 7, days_out)
 
 
 def _status(diff_pct: float | None) -> str | None:
@@ -176,12 +200,13 @@ def race_predictor(events: list[dict], acts: list[dict], zones: dict[str, Any], 
             pred_s *= factor
         goal_s = parse_hms(ev.get("goal_time"))
         gain = expected_gain_pct(ev["days_out"])
-        # Long-run / volume penalties disappear when there are >= 8 weeks to build them (partly with less time).
-        fixable = min(1.0, ev["days_out"] / 56)
-        # Building long runs / volume is part of the training gain: total improvement capped at GAIN_MAX.
-        race_s = max(pred_s / (1 + (factor - 1) * fixable) * (1 - gain / 100), pred_s * (1 - GAIN_MAX / 100))
+        race_s = projected_s(pred_s, factor, ev["days_out"], ev["days_out"])
+        best_s = projected_s(pred_s, factor, ev["days_out"], ev["days_out"], PERFECT)
         notes = notes + [f"Race day: −{gain} % typical gain from {ev['days_out'] // 7} weeks of training"
-                         + (" and the long-run / volume penalty built away" if factor > 1 and fixable >= 1 else "")]
+                         + (" and the long-run / volume penalty built away" if factor > 1 and ev["days_out"] >= 56 else "")
+                         + f" (total at most {GAIN_MAX:g} %)",
+                         f"Perfect training: −{expected_gain_pct(ev['days_out'], PERFECT)} % (every session as planned, "
+                         f"recovery on point, no setbacks; total at most {PERFECT['max']:g} %)"]
         diff_pct = round((pred_s / goal_s - 1) * 100, 1) if goal_s else None
         race_diff_pct = round((race_s / goal_s - 1) * 100, 1) if goal_s else None
         status = _status(race_diff_pct)
@@ -194,8 +219,10 @@ def race_predictor(events: list[dict], acts: list[dict], zones: dict[str, Any], 
             "race_day_s": round(race_s), "race_day": fmt_hms(race_s),
             "race_day_range": f"{fmt_hms(race_s * 0.985)}-{fmt_hms(race_s * 1.015)}",
             "race_diff_s": round(race_s - goal_s) if goal_s else None, "race_diff_pct": race_diff_pct,
+            "best_s": round(best_s), "best": fmt_hms(best_s), "best_diff_s": round(best_s - goal_s) if goal_s else None,
+            "curve": projection_curve(pred_s, factor, ev["days_out"], today),
             "gain_pct": gain, "needed_pct": round((1 - goal_s / pred_s) * 100, 1) if goal_s else None,
-            "levers": levers(kind, ev, acts, zones, today, pred_s, race_s, goal_s, swim, weight, adherence),
+            "levers": levers(kind, ev, acts, zones, today, pred_s, race_s, goal_s, swim, weight, adherence, best_s),
             "pace_per_km": fmt_hms(pred_s / RUN_KM[kind]) if kind in RUN_KM else None,
             "goal_pace_per_km": fmt_hms(goal_s / RUN_KM[kind]) if goal_s and kind in RUN_KM else None,
             "sources": [{"source": e["source"], "time": fmt_hms(e["s"])} for e in sources],
@@ -209,7 +236,8 @@ def _when(today: date, days: int) -> str:
 
 
 def levers(kind: str, ev: dict, acts: list[dict], zones: dict[str, Any], today: date, pred_s: float, race_s: float,
-           goal_s: float | None, swim: dict | None, weight: float | None, adherence: float | None) -> list[dict[str, str]]:
+           goal_s: float | None, swim: dict | None, weight: float | None, adherence: float | None,
+           best_s: float | None = None) -> list[dict[str, str]]:
     """Concrete steps to reach (or keep) the goal: what has to improve, by how much and by when."""
     if not goal_s:
         return []
@@ -263,9 +291,13 @@ def levers(kind: str, ev: dict, acts: list[dict], zones: dict[str, Any], today: 
         out.insert(0, {"area": "Consistency", "step": f"Only {adherence:.0f} % of planned sessions done in the last 4 weeks. "
                        "Consistency is the biggest lever: plan sessions you can do, move rather than skip."})
     if behind and (shortfall := (1 - goal_s / race_s) * 100) > 2:
-        out.append({"area": "Goal", "step": f"Even with typical progress race day lands at ~{fmt_hms(race_s)} "
-                    f"({shortfall:.1f} % slower than the goal). Close the gap with the steps above"
-                    + (f", or set {fmt_hms(race_s * 0.99)}-{fmt_hms(race_s * 1.01)} as a realistic goal." if shortfall > 4 else ".")})
+        if best_s and best_s <= goal_s * 1.02:
+            step = (f"With typical progress race day lands at ~{fmt_hms(race_s)} ({shortfall:.1f} % slower than the goal); "
+                    f"with near-perfect training ~{fmt_hms(best_s)} - the goal is reachable, but only if the steps above are done.")
+        else:
+            step = (f"Even with perfect training race day lands at ~{fmt_hms(best_s or race_s)} - the goal is out of reach this "
+                    f"season. Set {fmt_hms(race_s * 0.99)}-{fmt_hms(race_s * 1.01)} as a realistic goal.")
+        out.append({"area": "Goal", "step": step})
     return out[:5]
 
 
