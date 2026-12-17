@@ -207,7 +207,8 @@ def send_to_garmin(store: dict[str, Any], today: date, sent: dict[str, Any], cli
         client = client_factory() if client_factory else garmin_client(user)
         summary = store.get("summary") or {}
         entry.update(garmin_workout.push(client, workout, summary.get("hr"), today, previous, zones=summary.get("zones"),
-                                         indoor=bool((summary.get("availability") or {}).get("bike_indoor"))))
+                                         indoor=bool((summary.get("availability") or {}).get("bike_indoor")),
+                                         targets=summary.get("targets")))
         if client_factory is None:
             save_garmin_tokens(client, user)
     except Exception as exc:  # noqa: BLE001

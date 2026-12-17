@@ -671,3 +671,9 @@ html.scroll-lock, html.scroll-lock body { overflow: hidden; overscroll-behavior:
 .ac-u .ac-del { padding: 3px 9px; font-size: .74rem; }
 button.who { padding: 6px 8px; font-size: .8rem; }
 #account[data-forced="1"] .modal-x { display: none; }
+
+/* workout target metric per zone */
+.set-targets { display: grid; grid-template-columns: 50px repeat(5, minmax(0, 1fr)); gap: 4px; align-items: center; max-width: 620px; }
+.set-targets > b { text-align: center; font-size: .72rem; color: var(--muted); letter-spacing: .06em; }
+.set-targets > span { font-size: .8rem; }
+.set-targets select { width: 100%; min-width: 0; padding: 6px 2px; font-size: .78rem; }

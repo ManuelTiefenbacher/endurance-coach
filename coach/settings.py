@@ -10,6 +10,7 @@ import re
 from datetime import date
 from typing import Any
 
+from .garmin_workout import target_prefs
 from .schedule import parse_time
 
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -88,6 +89,8 @@ def sanitize(raw: Any) -> dict[str, Any]:
     for key, limit in (("goals", 1000), ("notes", 1000)):
         if key in raw:
             out[key] = _text(raw.get(key), limit)
+    if isinstance(raw.get("targets"), dict):  # metric per zone: run pace/hr, bike power/hr
+        out["targets"] = target_prefs(raw["targets"])
     if isinstance(raw.get("events"), list):
         out["events"] = [e for e in map(_event, raw["events"][:12]) if e]
     if isinstance(raw.get("coach"), dict):
@@ -128,7 +131,7 @@ def effective_config(config: dict[str, Any], settings: dict[str, Any] | None) ->
             base = normalize_availability(base)
         out[section] = {**base, **(settings.get(section) or {})}
     out["availability"] = normalize_availability(out["availability"])
-    for key in ("goals", "notes", "events"):
+    for key in ("goals", "notes", "events", "targets"):
         if key in settings:
             out[key] = settings[key]
     return out
@@ -143,5 +146,6 @@ def editable(config: dict[str, Any]) -> dict[str, Any]:
         "goals": config.get("goals"),
         "notes": config.get("notes"),
         "events": [{**e, "date": str(e.get("date"))} for e in config.get("events") or []],
+        "targets": target_prefs(config.get("targets")),
         "coach": {k: (config.get("coach") or {}).get(k) for k in ("language", "plan_days", "daily_run")},
     }

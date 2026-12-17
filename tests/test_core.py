@@ -605,7 +605,7 @@ def test_strength_duration_includes_set_rests_and_two_sessions_count_for_adheren
     ls = metrics.last_session(acts, adh, {}, today)
     assert ls["planned"]["sport"] == "strength" and any("37 of 40" in g for g in ls["good"])
 
-def test_garmin_targets_bike_power_everywhere_run_hr_low_zones_pace_high_zones():
+def test_garmin_targets_follow_the_metric_chosen_per_zone():
     from coach.garmin_workout import build_workout
     zones = {"bike": {"ftp": 250}, "run": {"lthr": 170, "threshold_pace": "4:00"}}
     flat = lambda w: [s for st in w["workoutSegments"][0]["workoutSteps"] for s in (st.get("workoutSteps") or [st])]
@@ -619,13 +619,42 @@ def test_garmin_targets_bike_power_everywhere_run_hr_low_zones_pace_high_zones()
     assert (easy[0]["targetType"]["workoutTargetTypeKey"], easy[0]["targetValueOne"], easy[0]["targetValueTwo"]) == ("power.zone", 140, 188)
     thr = build_workout({"sport": "run", "intensity": "threshold", "duration_min": 60, "title": "Threshold",
                          "structure": "15 min warm-up, 4x8 min at 165-170 bpm, 2 min jog, 10 min cool-down"}, None, zones)
-    assert kinds(thr) == [("warmup", "heart.rate.zone"), ("interval", "pace.zone"), ("recovery", "heart.rate.zone"),
-                          ("cooldown", "heart.rate.zone")]
+    assert {k for _, k in kinds(thr)} == {"pace.zone"}  # default run: pace in Z1-Z4
     iv = flat(thr)[1]
     assert round(1000 / iv["targetValueTwo"]) == 238 and round(1000 / iv["targetValueOne"]) == 254  # 3:58-4:14/km
-    mp = flat(build_workout({"sport": "run", "intensity": "race-pace", "duration_min": 70, "title": "MP",
-                             "structure": "15 min warm-up, 40 min at 4:30/km, 10 min cool-down"}, None, zones))
+    mp_w = {"sport": "run", "intensity": "race-pace", "duration_min": 70, "title": "MP",
+            "structure": "15 min warm-up, 40 min at 4:30/km, 10 min cool-down"}
+    assert round(1000 / flat(build_workout(mp_w, None, zones))[1]["targetValueOne"]) == 275  # written pace 4:25-4:35
+    vo2 = flat(build_workout({"sport": "run", "intensity": "vo2max", "duration_min": 50, "title": "VO2",
+                              "structure": "15 min warm-up, 5x3 min at 3:40/km, 2 min jog, 10 min cool-down"}, None, zones))
+    assert (vo2[1]["targetType"]["workoutTargetTypeKey"], vo2[1]["targetValueOne"], vo2[1]["targetValueTwo"]) == ("heart.rate.zone", 170, 176)
+    all_hr = {"run": {z: "hr" for z in ("Z1", "Z2", "Z3", "Z4", "Z5")}, "bike": {"Z2": "hr"}}
+    thr = build_workout({"sport": "run", "intensity": "threshold", "duration_min": 60, "title": "Threshold",
+                         "structure": "15 min warm-up, 4x8 min at 165-170 bpm, 2 min jog, 10 min cool-down"}, None, zones, all_hr)
+    assert {k for _, k in kinds(thr)} == {"heart.rate.zone"} and flat(thr)[1]["targetValueOne"] == 165
+    mp = flat(build_workout(mp_w, None, zones, all_hr))
     assert mp[1]["targetType"]["workoutTargetTypeKey"] == "heart.rate.zone" and (mp[1]["targetValueOne"], mp[1]["targetValueTwo"]) == (153, 161)
+    no_pace = flat(build_workout(mp_w, None, {"run": {"lthr": 170}}))
+    assert no_pace[0]["targetType"]["workoutTargetTypeKey"] == "heart.rate.zone"  # pace unknown -> heart rate
+    ride = flat(build_workout({"sport": "bike", "intensity": "easy", "duration_min": 60, "title": "Spin", "structure": "Easy spin"}, None, zones, all_hr))
+    assert ride[0]["targetType"]["workoutTargetTypeKey"] == "heart.rate.zone"  # bike Z2 chosen as heart rate
+
+
+def test_progressive_main_set_becomes_one_garmin_step_per_part():
+    from coach.garmin_workout import build_workout
+    w = {"sport": "run", "intensity": "threshold", "duration_min": 65, "title": "Aerobic Base to Threshold Progression",
+         "structure": "Warm-up: 15 min easy jog in recovery zone 1 (heart rate (HR) below 154 bpm). Main set: 25 min in "
+                      "endurance zone 2 (heart rate (HR) 155-163 bpm, pace 4:53-5:32 min/km), progressing directly into 15 min "
+                      "continuous at threshold zone 4 pace (4:15-4:33 min/km; target heart rate (HR) 173-181 bpm, strictly below "
+                      "lactate threshold heart rate (LTHR) of 182 bpm). Cool-down: 10 min easy jog in recovery zone 1."}
+    zones = {"run": {"lthr": 182, "threshold_pace": "4:20"}}
+    steps = build_workout(w, None, zones)["workoutSegments"][0]["workoutSteps"]
+    assert [(s["stepType"]["stepTypeKey"], s["endConditionValue"] // 60) for s in steps] == \
+        [("warmup", 15), ("interval", 25), ("interval", 15), ("cooldown", 10)]
+    pace = lambda s: (round(1000 / s["targetValueOne"]), round(1000 / s["targetValueTwo"]))  # noqa: E731 - s/km
+    assert pace(steps[1]) == (332, 293) and pace(steps[2]) == (273, 255)  # 5:32-4:53 and 4:33-4:14 /km
+    hr = build_workout(w, None, zones, {"run": {"Z2": "hr", "Z4": "hr"}})["workoutSegments"][0]["workoutSteps"]
+    assert [(s["targetValueOne"], s["targetValueTwo"]) for s in hr[1:3]] == [(155, 163), (173, 181)]
 
 def test_indoor_bike_steps_get_cadence_targets_outdoor_only_when_written():
     from coach.garmin_workout import build_workout
@@ -842,10 +871,9 @@ def test_daily_run_time_schedules_sync_and_ai_also_for_self_service_accounts(tmp
     # The hourly check runs the due user (password unsealed, AI enabled) exactly once per day.
     real_due, now = schedule.due, utc(5, 30)
     monkeypatch.setattr(schedule, "due", lambda path, users=None, now_=None: real_due(path, users, now))
-    before = crypto.load_encrypted(data / "anna" / "store.enc", "initial-pw1").get("updated_at")
     assert pipeline.main(["--scheduled", "--no-sync", "--no-ai", "--today", "2026-12-16", "--site", str(site)]) == 0
     store = crypto.load_encrypted(data / "anna" / "store.enc", "initial-pw1")
-    assert store["updated_at"] != before and "No AI key" in str(store["coach"].get("ai_error"))  # AI was attempted
+    assert "No AI key" in str(store["coach"].get("ai_error"))  # this run attempted the AI (the settings run had it off)
     assert schedule.load(f)["anna"]["last_run"] == "2026-12-16" and "last_run" not in schedule.load(f)["max"]
     assert real_due(f, now=now) == {}
 

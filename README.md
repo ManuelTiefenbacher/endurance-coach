@@ -208,8 +208,11 @@ often 10–60 min late; a run still counts up to 4 h after its time, once per da
   band for the planned intensity), and schedules it in the Garmin calendar (past dates → today). Sync
   your watch to get it. Sending again replaces the earlier version. Supported: run, bike, swim,
   strength, mobility. Main-set targets come only from the main set; warm-up / cool-down get their own.
-  Every step gets a target from your zones: **bike** always power (watts from FTP, incl. warm-up, recoveries,
-  cool-down and easy rides); **run** heart rate for zones 1-3 and threshold pace for zones 4-5.
+  Every step gets a target in the metric you chose per zone (Settings → **Workout targets**; default:
+  **run** pace for zones 1-4, heart rate for zone 5; **bike** power everywhere): the value written for that
+  part, else your zone band (pace from threshold pace, heart rate from lactate threshold, watts from FTP). If
+  that value is unknown, the other metric is used. A **progressive main set** ("25 min zone 2, then 15 min
+  zone 4") becomes one step per part, each with its own zone and target.
   **Indoor rides** (title/description mentions indoor, trainer, Zwift, turbo, Rollen or ERG) also get a
   cadence target on every step: 85-95 rpm (warm-up, recoveries, cool-down, endurance/tempo/threshold),
   95-105 rpm for VO2max, 60-70 rpm for low-cadence/torque work; rpm written in the text always wins.

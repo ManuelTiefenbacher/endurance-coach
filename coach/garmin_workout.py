@@ -1,8 +1,9 @@
 """Turn a coach workout (sport, intensity, duration, free-text structure) into a Garmin Connect workout.
 
 The structure text is parsed for warm-up/cool-down minutes, repeats ("5x4 min ... 2 min jog") and explicit
-targets (bpm, min/km, watts). Every step gets a target from the athlete's zones: bike = power (FTP), run =
-heart rate for zones 1-3 and threshold pace for zones 4-5. Without zones: an HR band for the planned intensity.
+targets (bpm, min/km, watts). A main set of several parts ("25 min zone 2, then 15 min zone 4") becomes one step
+per part. Every step gets a target in the metric the athlete chose for its zone (settings; default run: pace for
+Z1-Z4, heart rate for Z5; bike: power), from the text or the athlete's zones. Fallback: HR band for the intensity.
 """
 
 from __future__ import annotations
@@ -145,18 +146,34 @@ def _explicit_target(sport: str, text: str, hard: bool) -> dict[str, Any] | None
     return None
 
 
-# Bike: fraction of FTP per planned intensity / step type - every bike step gets a power target
-BIKE_FTP_BANDS = {
-    "recovery": (0.45, 0.55), "easy": (0.56, 0.75), "long": (0.56, 0.75), "moderate": (0.76, 0.85),
-    "race-pace": (0.75, 0.85), "tempo": (0.76, 0.90), "threshold": (0.91, 1.05), "vo2max": (1.06, 1.20),
-    "warmup": (0.50, 0.70), "cooldown": (0.40, 0.60), "recovery_step": (0.40, 0.55),
-}
-# Run: heart-rate zone (fraction of lactate threshold HR) for Z1-Z3 work, threshold pace for Z4/Z5
-RUN_ZONE = {"recovery": "Z1", "easy": "Z2", "long": "Z2", "moderate": "Z3", "tempo": "Z3", "race-pace": "Z3",
-            "threshold": "Z4", "vo2max": "Z5"}
-RUN_LTHR_BANDS = {"Z1": (0.75, 0.85), "Z2": (0.85, 0.90), "Z3": (0.90, 0.95),
+ZONES = ("Z1", "Z2", "Z3", "Z4", "Z5")
+# Which metric the watch shows per zone (dashboard settings). The other one is used when a value is unknown.
+TARGET_KINDS = {"run": ("pace", "hr"), "bike": ("power", "hr")}
+TARGET_DEFAULTS = {"run": {"Z1": "pace", "Z2": "pace", "Z3": "pace", "Z4": "pace", "Z5": "hr"},
+                   "bike": {z: "power" for z in ZONES}}
+
+
+def target_prefs(raw: Any) -> dict[str, dict[str, str]]:
+    """Valid per-zone target metric for run and bike; unknown values fall back to the defaults."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {sport: {z: (v if (v := (raw.get(sport) or {}).get(z)) in TARGET_KINDS[sport] else d) for z, d in zones.items()}
+            for sport, zones in TARGET_DEFAULTS.items()}
+
+
+# Planned intensity -> zone, when the text names no zone
+INTENSITY_ZONE = {"recovery": "Z1", "easy": "Z2", "long": "Z2", "moderate": "Z3", "tempo": "Z3", "race-pace": "Z3",
+                  "threshold": "Z4", "vo2max": "Z5"}
+RUN_ZONE = INTENSITY_ZONE
+# Bands per zone and for the steps around the main set: fraction of FTP (bike), of lactate threshold HR (run;
+# bike uses 95 % of it) and of threshold pace as time per km (run; higher = slower)
+BIKE_FTP_BANDS = {"Z1": (0.45, 0.55), "Z2": (0.56, 0.75), "Z3": (0.76, 0.90), "Z4": (0.91, 1.05), "Z5": (1.06, 1.20),
+                  "warmup": (0.50, 0.70), "cooldown": (0.40, 0.60), "recovery_step": (0.40, 0.55)}
+RUN_LTHR_BANDS = {"Z1": (0.75, 0.85), "Z2": (0.85, 0.90), "Z3": (0.90, 0.95), "Z4": (0.95, 1.00), "Z5": (1.00, 1.04),
                   "warmup": (0.75, 0.90), "cooldown": (0.70, 0.85), "recovery_step": (0.70, 0.85)}
-RUN_PACE_BANDS = {"Z4": (0.99, 1.06), "Z5": (0.92, 0.99)}  # fraction of threshold pace (time per km)
+RUN_PACE_BANDS = {"Z1": (1.29, 1.40), "Z2": (1.14, 1.29), "Z3": (1.06, 1.14), "Z4": (0.99, 1.06), "Z5": (0.92, 0.99),
+                  "warmup": (1.20, 1.40), "cooldown": (1.25, 1.45), "recovery_step": (1.25, 1.50)}
+_ZONE_RE = re.compile(r"\b(?:zone\s*|Z)([1-5])\b", re.I)
+_DURATION_RE = re.compile(r"(?<![:\d.,])(\d{1,3})\s*(?:minutes|mins|min|')(?![\w/])", re.I)
 
 
 def _pace_secs(txt: Any) -> float | None:
@@ -167,50 +184,74 @@ def _pace_secs(txt: Any) -> float | None:
         return None
 
 
+def _zone_of(sport: str, intensity: str, text: str, zones: dict[str, Any], hard: bool) -> str:
+    """Zone named in the text ("zone 2", "Z4"), else the zone of a written run pace, else the planned intensity."""
+    if m := _ZONE_RE.search(text):
+        return f"Z{m.group(1)}"
+    zone = INTENSITY_ZONE.get(intensity, "Z2")
+    tpace = _pace_secs(((zones or {}).get("run") or {}).get("threshold_pace"))
+    if sport == "run" and tpace and (paces := _paces(text)):
+        slow, fast = max(paces, key=lambda p: p[1]) if hard else paces[0]
+        ratio = 2000 / (slow + fast) / tpace
+        zone = "Z5" if ratio < 0.99 else "Z4" if ratio < 1.06 else zone if zone in ("Z1", "Z2", "Z3") else "Z3"
+    return zone
+
+
+def _kind_target(kind: str, sport: str, key: str, text: str, zones: dict[str, Any], pick_max: bool) -> dict[str, Any] | None:
+    """A target of one metric: the value written in this part of the text first, else the athlete's zone band."""
+    found = {"pace": _paces, "hr": _hr_ranges, "power": _watts}[kind](text) if not (kind == "pace" and sport != "run") else []
+    if found:
+        lo, hi = max(found, key=lambda r: r[1]) if pick_max else found[0]
+        return _target(kind, lo, hi)
+    run = zones.get("run") or {}
+    if kind == "power" and (ftp := (zones.get("bike") or {}).get("ftp")):
+        return _target("power", round(BIKE_FTP_BANDS[key][0] * ftp), round(BIKE_FTP_BANDS[key][1] * ftp))
+    if kind == "hr" and (lthr := run.get("lthr")):
+        lthr = lthr * (0.95 if sport == "bike" else 1)
+        return _target("hr", round(RUN_LTHR_BANDS[key][0] * lthr), round(RUN_LTHR_BANDS[key][1] * lthr) - 1)
+    if kind == "pace" and sport == "run" and (tpace := _pace_secs(run.get("threshold_pace"))):
+        lo, hi = RUN_PACE_BANDS[key]
+        return _target("pace", 1000 / (tpace * hi), 1000 / (tpace * lo))
+    return None
+
+
+def _zone_target(sport: str, zone: str, key: str, text: str, zones: dict[str, Any] | None,
+                 prefs: dict[str, dict[str, str]], pick_max: bool = False) -> dict[str, Any] | None:
+    """Target for one step in the athlete's preferred metric for this zone (the other metric as fallback)."""
+    if sport not in TARGET_KINDS:
+        return None
+    preferred = prefs[sport][zone]
+    for kind in (preferred, *[k for k in TARGET_KINDS[sport] if k != preferred]):
+        if t := _kind_target(kind, sport, key, text, zones or {}, pick_max):
+            return t
+    return None
+
+
+def _main_blocks(main_text: str) -> list[tuple[float, str]]:
+    """'25 min in zone 2 ..., then 15 min at zone 4 ...' -> [(1500, '25 min in zone 2 ...'), (900, '15 min at ...')].
+    Paces like 4:53 min/km are not durations. Fewer than two blocks: [] (single main step)."""
+    hits = list(_DURATION_RE.finditer(main_text))
+    blocks = [(int(m.group(1)) * 60, main_text[m.start():hits[i + 1].start() if i + 1 < len(hits) else len(main_text)])
+              for i, m in enumerate(hits)]
+    return blocks if len(blocks) >= 2 and all(secs >= 60 for secs, _ in blocks) else []
+
+
 def _resolve_targets(sport: str, intensity: str, text: str, hr: dict[str, Any] | None,
-                     zones: dict[str, Any] | None) -> dict[str, dict[str, Any] | None]:
-    """Targets for warm-up, main set, recovery and cool-down: explicit values from each part's own text first,
-    then the athlete's zones (bike: power; run: HR for Z1-Z3, pace for Z4/Z5), else an HR-reserve band."""
+                     zones: dict[str, Any] | None, prefs: dict[str, dict[str, str]] | None = None) -> dict[str, dict[str, Any] | None]:
+    """Targets for warm-up, main set, recovery and cool-down in the preferred metric per zone (settings), from
+    each part's own text or the athlete's zones; else an HR-reserve band for the planned intensity."""
     wu_text, main_text, cd_text = _segments(text)
-    hard = intensity in HARD
+    hard, prefs, zones = intensity in HARD, prefs or target_prefs(None), zones or {}
     out: dict[str, dict[str, Any] | None] = {"warmup": None, "main": None, "recovery": None, "cooldown": None}
-    zones = zones or {}
-    if sport == "bike" and (zones.get("bike") or {}).get("ftp"):
-        ftp = zones["bike"]["ftp"]
-        band = lambda k: _target("power", round(BIKE_FTP_BANDS[k][0] * ftp), round(BIKE_FTP_BANDS[k][1] * ftp))
-        watts = lambda t, pick_max: (_target("power", *(max(_watts(t)) if pick_max else _watts(t)[0])) if _watts(t) else None)
-        out["main"] = watts(main_text, hard) or band(intensity if intensity in BIKE_FTP_BANDS else "easy")
-        out["warmup"] = watts(wu_text, False) or band("warmup")
-        out["cooldown"] = watts(cd_text, False) or band("cooldown")
-        out["recovery"] = band("recovery_step")
-        return out
-    if sport == "run":
-        run = zones.get("run") or {}
-        lthr, tpace = run.get("lthr"), _pace_secs(run.get("threshold_pace"))
-        hr_band = (lambda k: _target("hr", round(RUN_LTHR_BANDS[k][0] * lthr), round(RUN_LTHR_BANDS[k][1] * lthr) - 1)) if lthr else None
-        hrs = lambda t, pick_max: (_target("hr", *(max(_hr_ranges(t), key=lambda r: r[1]) if pick_max else _hr_ranges(t)[0]))
-                                   if _hr_ranges(t) else None)
-        zone = RUN_ZONE.get(intensity, "Z2")
-        paces = _paces(main_text)
-        if paces:
-            slow, fast = max(paces, key=lambda p: p[1]) if hard else paces[0]
-            if tpace:  # zone of the written pace decides: Z4/Z5 -> pace target, Z1-Z3 -> heart rate
-                ratio = 2000 / (slow + fast) / tpace
-                zone = "Z5" if ratio < 0.99 else "Z4" if ratio < 1.06 else zone if zone in ("Z1", "Z2", "Z3") else "Z3"
-            if zone in RUN_PACE_BANDS:
-                out["main"] = _target("pace", slow, fast)
-        if not out["main"] and zone in RUN_PACE_BANDS and tpace:
-            lo, hi = RUN_PACE_BANDS[zone]
-            out["main"] = _target("pace", 1000 / (tpace * hi), 1000 / (tpace * lo))
-        if not out["main"]:
-            out["main"] = hrs(main_text, hard) or (hr_band(zone) if hr_band and zone in RUN_LTHR_BANDS else None)
-        out["warmup"] = hrs(wu_text, False) or (hr_band("warmup") if hr_band else None)
-        out["cooldown"] = hrs(cd_text, False) or (hr_band("cooldown") if hr_band else None)
-        out["recovery"] = hr_band("recovery_step") if hr_band else None
-    if sport in ("run", "bike"):
+    if sport in TARGET_KINDS:
+        main_zone = _zone_of(sport, intensity, main_text, zones, hard)
+        out["main"] = _zone_target(sport, main_zone, main_zone, main_text, zones, prefs, hard)
+        for part, seg in (("warmup", wu_text), ("cooldown", cd_text)):
+            named = _ZONE_RE.search(seg)
+            z = f"Z{named.group(1)}" if named else "Z1"
+            out[part] = _zone_target(sport, z, z if named else part, seg, zones, prefs)
+        out["recovery"] = _zone_target(sport, "Z1", "recovery_step", "", zones, prefs)
         out["main"] = out["main"] or _explicit_target(sport, main_text, hard)
-        out["warmup"] = out["warmup"] or _explicit_target(sport, wu_text, False)
-        out["cooldown"] = out["cooldown"] or _explicit_target(sport, cd_text, False)
         if not out["main"] and hr and hr.get("max") and hr.get("rest") and intensity in HRR_BANDS:
             lo, hi = HRR_BANDS[intensity]
             rest, mx = hr["rest"], hr["max"]
@@ -255,7 +296,8 @@ def _cadence_targets(w: dict[str, Any], intensity: str, text: str) -> dict[str, 
             "recovery": _cadence(*CADENCE_BANDS["recovery_step"]) if indoor else None}
 
 
-def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None, zones: dict[str, Any] | None = None) -> dict[str, Any]:
+def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None, zones: dict[str, Any] | None = None,
+                  targets: dict[str, Any] | None = None) -> dict[str, Any]:
     sport = w.get("sport")
     if sport not in SPORTS:
         raise ValueError(f"Sport '{sport}' cannot be sent to Garmin (supported: {', '.join(SPORTS)}).")
@@ -265,7 +307,8 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None, zones: di
     total = max(int(w.get("duration_min") or 30), 5) * 60
     text = str(w.get("structure") or "")
 
-    t = _resolve_targets(sport, intensity, text, hr, zones)
+    prefs = target_prefs(targets)
+    t = _resolve_targets(sport, intensity, text, hr, zones, prefs)
     main_target, wu_target, cd_target = t["main"], t["warmup"], t["cooldown"]
     rpm = _cadence_targets(w, intensity, text)
 
@@ -301,6 +344,13 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None, zones: di
             work_time = work_s or (work_m or 1000) / (main_target["targetValueTwo"] if main_target and main_target["targetType"]["workoutTargetTypeId"] == 6 else 3.3)
             used += n * (work_time + rec_s)
             cd = max(cd, total - used + cd) if total > used else cd
+        elif sport in TARGET_KINDS and (blocks := _main_blocks(_segments(text)[1])):
+            for secs, block in blocks:  # e.g. 25 min zone 2 progressing into 15 min zone 4: one step each
+                zone = _zone_of(sport, intensity, block, zones or {}, False)
+                rpm_block = _rpm(block)
+                steps.append(_step("interval", secs=secs, description=f"{zone} {block.strip()}"[:100],
+                                   target=_zone_target(sport, zone, zone, block, zones, prefs) or main_target,
+                                   secondary=_cadence(*rpm_block[0]) if rpm_block else rpm.get("main")))
         else:
             steps.append(_step("interval", secs=max(total - used, 300), target=main_target, description=w.get("title"),
                                secondary=rpm.get("main")))
@@ -382,10 +432,10 @@ def sessions(w: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def push(client: Any, w: dict[str, Any], hr: dict[str, Any] | None, today: date, previous_id: Any = None,
-         zones: dict[str, Any] | None = None, indoor: bool = False) -> dict[str, Any]:
+         zones: dict[str, Any] | None = None, indoor: bool = False, targets: dict[str, Any] | None = None) -> dict[str, Any]:
     """Create the day's workout(s) in Garmin Connect and schedule them; replaces previously sent versions.
     indoor: the athlete rides on the indoor trainer (settings) - every bike workout gets cadence targets."""
-    payloads = [build_workout({**s, "indoor": s.get("indoor") or indoor}, hr, zones) for s in sessions(w)]
+    payloads = [build_workout({**s, "indoor": s.get("indoor") or indoor}, hr, zones, targets) for s in sessions(w)]
     for old in previous_id if isinstance(previous_id, list) else [previous_id] if previous_id else []:
         try:
             client.delete_workout(old)

@@ -1338,6 +1338,19 @@ const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Satur
 const SET_DAYS = [["rest_days", "Rest"], ["long_run_days", "Long run"], ["long_ride_days", "Long ride"],
   ["swim_days", "Swim"], ["gym_days", "Gym"]];
 
+const TARGET_OPTS = { run: [["pace", "Pace"], ["hr", "Pulse"]], bike: [["power", "Watts"], ["hr", "Pulse"]] };  // Pulse = heart rate (short for mobile)
+const TARGET_DEFAULTS = { run: { Z1: "pace", Z2: "pace", Z3: "pace", Z4: "pace", Z5: "hr" }, bike: { Z1: "power", Z2: "power", Z3: "power", Z4: "power", Z5: "power" } };
+
+function renderTargets(cur = {}) {
+  const zones = ["Z1", "Z2", "Z3", "Z4", "Z5"];
+  $("#set-targets").innerHTML = `<span></span>${zones.map((z) => `<b>${z}</b>`).join("")}` +
+    Object.entries(TARGET_OPTS).map(([sport, opts]) => `<span>${sport === "run" ? "Run" : "Bike"}</span>${zones.map((z) => {
+      const v = (cur[sport] || {})[z] || TARGET_DEFAULTS[sport][z];
+      return `<select data-sport="${sport}" data-zone="${z}" title="${sport === "run" ? "Run" : "Bike"} ${z}">${opts.map(([k, l]) =>
+        `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+    }).join("")}`).join("");
+}
+
 function setFromData(key, on) {
   const input = $(`#set-form [name="athlete.${key}"]`);
   const btn = $(`#set-form .set-fd[data-for="${key}"]`);
@@ -1382,6 +1395,7 @@ function openSettings() {
       `<label class="sd-c" title="${label} on ${d}"><input type="checkbox" data-k="${k}" value="${d}" ${(av[k] || []).includes(d) ? "checked" : ""} /><i></i></label>`).join("")}`).join("");
   $("#set-events").innerHTML = "";
   (st.events || []).forEach((ev) => addEventRow(ev));
+  renderTargets(st.targets || {});
   const hint = $("#set-daily-hint");
   hint.dataset.base ||= hint.textContent;
   hint.textContent = hint.dataset.base + ((session.data || {}).account?.locked
@@ -1403,6 +1417,8 @@ function collectSettings() {
     if (sec) out[sec][key] = v; else out[key] = v;
   });
   SET_DAYS.forEach(([k]) => { out.availability[k] = [...f.querySelectorAll(`#set-days input[data-k="${k}"]:checked`)].map((x) => x.value); });
+  out.targets = { run: {}, bike: {} };
+  f.querySelectorAll("#set-targets select").forEach((s) => { out.targets[s.dataset.sport][s.dataset.zone] = s.value; });
   out.events = [...f.querySelectorAll(".set-ev")].map((r) => Object.fromEntries([...r.querySelectorAll("[data-f]")].map((x) => [x.dataset.f, x.value.trim() || null])));
   return out;
 }

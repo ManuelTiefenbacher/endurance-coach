@@ -196,9 +196,11 @@ an indoor trainer workout; false: rides are outdoors (no trainer wording, no ERG
 main_goals are the athlete's own priorities - weigh them when planning and in race_outlook.
 - Indoor trainer rides: start the title with "Indoor" and give a cadence (rpm) for every part (warm-up, intervals, \
 recoveries, cool-down), e.g. "5 min 150-170 W at 90-95 rpm"; low-cadence strength work 60-70 rpm.
-- Target types: bike - always power (watts, from FTP power zones) for every part incl. warm-up, recoveries and \
-cool-down; run - heart rate (bpm) for zones 1-3 (easy, long, tempo, race pace for long races) and pace (min/km) for \
-zones 4-5 (threshold, VO2max intervals). Garmin workouts are built the same way.
+- Target types: target_metric_per_zone is the athlete's choice per sport and zone (pace = min/km, hr = bpm, \
+power = watts). Give every part (warm-up, each main-set part, recoveries, cool-down) its zone and a target in that \
+metric (the other one may follow in brackets). Garmin workouts are built the same way. Write each part of a \
+progressive main set with its own duration and zone, e.g. "25 min zone 2 (4:55-5:30 min/km), then 15 min zone 4 \
+(4:15-4:30 min/km)" - each becomes its own Garmin step.
 - One workout = one sport. When a day has two sessions (e.g. easy run + strength), describe only the main session in \
 title / duration_min / structure and put the other one into `second` with its own sport, duration, intensity and \
 structure - they are sent to Garmin as two independent workouts. Bricks (bike directly into run) stay sport "brick".
@@ -365,6 +367,7 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
         "athlete_mood_last_28d": {d: m for d, m in (store.get("mood") or {}).items() if d >= (today - timedelta(days=28)).isoformat()},
         "athlete_fuel_last_28d": {d: f for d, f in (store.get("fuel") or {}).items() if d >= (today - timedelta(days=28)).isoformat()},
         "training_zones": summary.get("zones"),
+        "target_metric_per_zone": summary.get("targets"),
         "illness_check": summary.get("illness"),
         "plan_adherence": _compact_adherence(summary.get("adherence")),
         "season_plan_next_8w": [w for w in ((summary.get("season") or {}).get("weeks") or []) if w["week"] >= (today - timedelta(days=today.weekday())).isoformat()][:8],
