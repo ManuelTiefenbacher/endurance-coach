@@ -52,7 +52,7 @@ const GLOSSARY = {
     "https://help.trainingpeaks.com/hc/en-us/articles/204071764-Form-TSB"],
   pmc: ["Performance Management Chart: fitness (CTL), fatigue (ATL) and form (TSB) built from daily training load (TSS-like). The standard model for planning build and taper.",
     "https://www.trainingpeaks.com/learn/articles/what-is-the-performance-management-chart/"],
-  predictor: ["Finish time with your fitness today: the median of independent estimates – your best recent hard run scaled with the Riegel formula, your threshold pace and Garmin's race prediction. Marathons get a penalty if long runs or weekly distance are still short. 70.3 = swim from critical swim speed + bike from FTP (physics model) + half marathon off the bike + transitions.",
+  predictor: ["Finish time with your fitness today: the median of independent estimates – your best recent hard run scaled with the Riegel formula, your threshold pace and Garmin's race prediction. Marathons get a penalty if long runs or weekly distance are still short. 70.3 = swim from critical swim speed + bike from FTP (physics model) + half marathon off the bike + transitions. Race day = today's time minus the typical progress of the weeks left (about 0.35 % per week for 12 weeks, then 0.15 %, max 7 %); long-run and volume penalties are assumed built away with 8+ weeks left. The on track / behind verdict (also on the race cards) uses race day: within ±2 % of the goal = on track.",
     "https://en.wikipedia.org/wiki/Peter_Riegel"],
   injury: ["Script checks for common causes of running overuse injuries: weekly running distance rising > 30 %, load ratio (ATL/CTL) > 1.3, one long run taking > 40 % of the week, a long run growing > 20 %, and shoes past ~800 km.",
     "https://doi.org/10.1136/bjsports-2015-095788"],
@@ -904,7 +904,7 @@ function renderOutlook(items, events, preds) {
   $("#outlook").innerHTML = (items.map((o) => `
     <div class="ol">
       <div class="ol-head"><span>${esc(o.event)}</span><span class="tag ${o.on_track === "behind" ? "bad" : o.on_track === "too early to tell" ? "" : "good"}">${esc(o.on_track)}</span></div>
-      ${o.projected ? `<div class="ol-proj"><span class="muted">Race-day projection</span> <b>${esc(o.projected)}</b> ${src("ai", { mini: true })}</div>` : ""}
+      ${o.projected ? `<div class="ol-proj"><span class="muted">Race-day projection</span> <b>${esc(o.projected)}</b> ${src("script", { mini: true })}</div>` : ""}
       <div class="small">${esc(o.assessment)}</div>
       <div class="small"><span class="muted">Focus ·</span> ${esc(o.key_focus)}</div>
     </div>`).join("") || "<div class='small'>AI race assessment appears once the coach is enabled.</div>") + predHtml + `
@@ -1865,17 +1865,22 @@ function renderPredictor(preds) {
   const el = $("#predictor-card");
   el.hidden = !preds?.length;
   if (el.hidden) return;
-  el.innerHTML = `<h2>Race predictor <i data-term="predictor"></i> <span class="hint">finish time with today's fitness</span> <b data-src="script"></b></h2>
+  el.innerHTML = `<h2>Race predictor <i data-term="predictor"></i> <span class="hint">today's fitness → race day</span> <b data-src="script"></b></h2>
     <div class="pr-list">${preds.map((p) => {
       const [lbl, cls] = PRED_META[p.status] || ["no goal set", ""];
       const tr = (p.trend || []).map((x) => x.s);
       const delta = tr.length > 1 ? tr.at(-1) - tr[0] : null;
       return `<div class="pr">
         <div class="pr-h"><b>${esc(p.event)}</b><span class="muted small">${esc(p.kind)} · ${p.days_out} d</span>${p.status ? `<span class="sx ${cls}">${lbl}</span>` : ""}</div>
-        <div class="pr-t"><span class="pr-big">${esc(p.predicted)}</span>${p.goal ? `<span class="muted">goal ${esc(p.goal)} · <b class="${p.diff_s > 0 ? "neg" : "pos"}">${p.diff_s > 0 ? "+" : "−"}${fmtS(p.diff_s)}</b> (${p.diff_pct > 0 ? "+" : ""}${p.diff_pct} %)</span>` : ""}</div>
+        <div class="pr-row">
+          <div><span class="muted small">Today</span><span class="pr-mid">${esc(p.predicted)}</span>${p.goal ? `<span class="small ${p.diff_s > 0 ? "neg" : "pos"}">${p.diff_s > 0 ? "+" : "−"}${fmtS(p.diff_s)} vs goal</span>` : ""}</div>
+          ${p.race_day ? `<div><span class="muted small">Race day <span title="with ${p.gain_pct} % typical progress from the training left">(+${p.gain_pct} % progress)</span></span><span class="pr-big">${esc(p.race_day)}</span>${p.goal ? `<span class="small ${p.race_diff_s > 0 ? "neg" : "pos"}">${p.race_diff_s > 0 ? "+" : "−"}${fmtS(p.race_diff_s)} (${p.race_diff_pct > 0 ? "+" : ""}${p.race_diff_pct} %)</span>` : ""}</div>` : ""}
+          ${p.goal ? `<div><span class="muted small">Goal</span><span class="pr-mid">${esc(p.goal)}</span>${p.needed_pct > 0 ? `<span class="small muted">needs ${p.needed_pct} % faster</span>` : ""}</div>` : ""}
+        </div>
         ${p.pace_per_km ? `<div class="small">Pace ${esc(p.pace_per_km)} /km${p.goal_pace_per_km ? ` · goal pace ${esc(p.goal_pace_per_km)} /km` : ""}</div>` : ""}
         ${(p.splits || []).length ? `<div class="pr-splits">${p.splits.map((x) => `<span><i>${esc(x.leg)}</i> ${esc(x.time)}</span>`).join("")}</div>` : ""}
         ${tr.length > 1 ? `<div class="pr-trend">${spark(tr)}<span class="small ${delta < 0 ? "pos" : delta > 0 ? "neg" : ""}">${delta < 0 ? "▲ faster" : delta > 0 ? "▼ slower" : "="} ${fmtS(delta)} since ${dateLabel(p.trend[0].date)}</span></div>` : ""}
+        ${(p.levers || []).length ? `<details class="pr-lev"${p.status === "behind" ? " open" : ""}><summary>${p.status === "behind" ? "How to get back on track" : "How to stay on track"}</summary><ol>${p.levers.map((l) => `<li><b>${esc(l.area)}:</b> ${esc(l.step)}</li>`).join("")}</ol></details>` : ""}
         <details class="pr-more"><summary class="small">How it's calculated</summary><ul class="small">${(p.sources || []).map((x) => `<li>${esc(x.source)}: ${esc(x.time)}</li>`).join("")}${(p.notes || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>
       </div>`;
     }).join("")}</div>`;

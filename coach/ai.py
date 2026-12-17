@@ -260,10 +260,12 @@ Technique: last_session.technique compares running dynamics / cadence / SWOLF wi
 (`basis`). Fill technique_good and technique_watch from it - only what stands out, no full statistics, and \
 explain briefly why it matters (economy, fatigue, injury risk). Leave both empty if technique is null. Mention the last day \
 (sleep, stress, steps, eating/drinking) when it matters. Omit feedback only if there is truly nothing useful.
-- race_predictor is the script's finish-time estimate with TODAY's fitness per event (median of independent \
+- race_predictor is the script's finish-time estimate per event: `predicted` with TODAY's fitness (median of independent \
 estimates; 70.3 = swim from critical swim speed (CSS) + bike from functional threshold power (FTP) + half marathon off the \
-bike). Use it with garmin_race_predictions as the starting point of race_outlook; status behind = the goal needs \
-more than normal progress - say what has to improve (e.g. long-run distance, threshold pace).
+bike) and `race_day` / `race_day_range` after the typical gain (gain_pct) of the weeks left; needed_pct = improvement the goal \
+needs. Its `status` (from race day) is THE verdict: race_outlook.on_track and projected are overwritten with it, so your \
+assessment must agree. levers are the script's concrete steps to reach the goal: when status is behind, key_focus must say \
+how to get back on track with the 1-2 most important levers (numbers and dates) and the plan must contain those sessions.
 - race_day_projection: fitness (CTL), fatigue (ATL) and form (TSB) on race morning if the season plan hours are trained, \
 target form +5 to +20. If state is too_tired / too_fresh, adapt the taper advice.
 - injury_risk lists script warnings (running distance jump, load spike, lopsided or fast-growing long run, worn \
@@ -384,7 +386,8 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
         "training_zones": summary.get("zones"),
         "target_metric_per_zone": summary.get("targets"),
         "illness_check": summary.get("illness"),
-        "race_predictor": [{k: p.get(k) for k in ("event", "kind", "predicted", "goal", "diff_pct", "status", "pace_per_km",
+        "race_predictor": [{k: p.get(k) for k in ("event", "kind", "predicted", "goal", "diff_pct", "race_day", "race_day_range",
+                                                  "race_diff_pct", "status", "gain_pct", "needed_pct", "levers", "pace_per_km",
                                                   "goal_pace_per_km", "splits", "notes")} for p in summary.get("predictor") or []],
         "race_day_projection": {k: v for k, v in (summary.get("projection") or {}).items() if k != "days"} or None,
         "injury_risk": {k: v for k, v in (summary.get("injury") or {}).items() if k != "shoes"} or None,

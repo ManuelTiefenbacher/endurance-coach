@@ -1066,3 +1066,25 @@ def test_ready_push_after_triggered_run(tmp_path, monkeypatch):
     monkeypatch.setattr(notify, "devices", lambda d: 1)
     pipeline.report_ready(user)
     assert out.read_text() == "ready=anna-1:coach\n"
+
+
+def test_race_day_verdict_is_shared_and_levers_explain_the_gap():
+    from datetime import timedelta
+    from coach import insights
+    assert insights.expected_gain_pct(7) == 0 and insights.expected_gain_pct(400) == insights.GAIN_MAX
+    today = date(2026, 12, 1)
+    acts = [_run(today - timedelta(days=d), 10, 5.0, 150, d) for d in range(1, 29, 3)]  # short runs, low volume
+    zones = {"run": {"threshold_pace": "4:30", "lthr": 180}}
+    ev = {"name": "Vienna", "date": "2027-04-18", "days_out": 138, "sport": "run", "distance": "marathon", "goal_time": "3:10:00"}
+    (p,) = insights.race_predictor([ev], acts, zones, {}, today, adherence=60)
+    assert p["race_day_s"] < p["predicted_s"] and p["gain_pct"] > 0
+    assert p["status"] == insights._status(p["race_diff_pct"])  # verdict from race day, not today
+    areas = [l["area"] for l in p["levers"]]
+    assert areas[0] == "Consistency" and {"Threshold pace", "Long run", "Running volume"} <= set(areas)
+    coach = {"race_outlook": [{"event": "vienna", "on_track": "too early to tell", "projected": "2:59"}]}
+    insights.align_outlook(coach, [p])
+    o = coach["race_outlook"][0]
+    assert o["on_track"] == insights.OUTLOOK_STATUS[p["status"]] and o["projected"] == p["race_day_range"]
+    empty = {"race_outlook": []}
+    insights.align_outlook(empty, [p])
+    assert empty["race_outlook"][0]["key_focus"] == p["levers"][0]["step"]

@@ -656,6 +656,8 @@ def run_user(user: User, args: argparse.Namespace) -> int:
         history[today.isoformat()] = result
         if result.get("source") != "fallback":
             store.pop("ai_failure", None)
+    for advice in (store.get("coach"), (store.get("coach_history") or {}).get(today.isoformat())):
+        insights.align_outlook(advice, summary.get("predictor"))
     record_outlook(store)
     store["config"] = {"events": summary["events"], "athlete_name": config.get("athlete", {}).get("name"), "user": user.id,
                        "settings": settings_mod.editable(config), "settings_saved_at": store.get("settings_saved_at"),

@@ -255,7 +255,12 @@ send messages to your phone. No email is used. Without the secret, the notificat
   The more you fill in, the more precise the workout targets.
 - **Race predictor** (Events section): predicted finish time per event from three sources - Garmin's race
   predictor, a Riegel formula over your best recent efforts and your threshold pace/power (triathlons: swim from
-  CSS, bike from FTP, run with a fatigue factor plus transitions) - with the gap to your goal and the 8-week trend.
+  CSS, bike from FTP, run with a fatigue factor plus transitions) - with today's time, a **race-day** time (typical
+  progress of the weeks left: ~0.35 %/week for 12 weeks, then 0.15 %/week, at most 7 %), the gap to your goal and the trend.
+  The race-day time decides *ahead / on track / behind* (±2 %), and the race cards (Events) use the same verdict and range.
+  **How to get back on track** (or *stay on track*) lists concrete steps with numbers and dates: threshold pace needed,
+  long-run and weekly distance build-up, goal-pace work, the triathlon leg that saves the most time, plan consistency
+  and - if the gap is too big - a realistic goal. The AI must build these into the plan.
 - **Race-day form projection** (Events section): fitness (CTL), fatigue (ATL) and form (TSB) projected to each
   A race from the season plan's weekly hours and your typical load per hour. Target form on race day is +5 to +25;
   the card says if the taper leaves you too tired or too fresh (losing fitness).

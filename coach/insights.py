@@ -14,6 +14,8 @@ THRESHOLD_FACTOR = {"5k": 0.93, "10k": 0.97, "half": 1.03, "marathon": 1.075}  #
 TRI_703 = {"swim_km": 1.9, "bike_km": 90.0, "run": "half", "transitions_s": 300, "bike_ftp": 0.76}
 RACE_TSB = (5, 25)  # race-morning form (TSB) target
 TAPER_INTENSITY = 1.15  # a taper keeps the intensity: load per hour rises while the hours drop
+# Typical race-time gain from consistent training: ~0.35 %/week for the first 12 weeks, then 0.15 %/week, max 7 %.
+GAIN_FAST, GAIN_SLOW, GAIN_FAST_WEEKS, GAIN_MAX = 0.35, 0.15, 12, 7.0
 SHOE_WARN, SHOE_LIMIT = 0.75, 800  # warn at 75 % of the shoe's life (600 of 800 km)
 
 
@@ -74,6 +76,16 @@ def run_estimates(acts: list[dict], zones: dict[str, Any], preds: dict[str, Any]
     if preds.get(f"{kind}_s"):
         out.append({"source": "Garmin race prediction", "s": float(preds[f"{kind}_s"])})
     return out
+
+
+def expected_gain_pct(days_out: int) -> float:
+    """Race-time improvement to expect from today until race day if the plan is trained (taper week excluded)."""
+    w = max(0.0, days_out / 7 - 1)
+    return round(min(GAIN_MAX, GAIN_FAST * min(w, GAIN_FAST_WEEKS) + GAIN_SLOW * max(0.0, w - GAIN_FAST_WEEKS)), 1)
+
+
+def _status(diff_pct: float | None) -> str | None:
+    return None if diff_pct is None else "ahead" if diff_pct <= -2 else "on_track" if diff_pct <= 2 else "behind"
 
 
 def _marathon_corrections(acts: list[dict], today: date) -> tuple[float, list[str]]:
@@ -142,8 +154,8 @@ def _tri_prediction(acts, zones, preds, today, swim, brick, weight) -> dict[str,
 
 def race_predictor(events: list[dict], acts: list[dict], zones: dict[str, Any], preds: dict[str, Any], today: date,
                    swim: dict | None = None, brick: dict | None = None, weight: float | None = None,
-                   history: dict[str, dict] | None = None) -> list[dict[str, Any]]:
-    """Predicted finish time with today's fitness for every upcoming event, compared with the goal."""
+                   history: dict[str, dict] | None = None, adherence: float | None = None) -> list[dict[str, Any]]:
+    """Finish time with today's fitness and on race day (after the training left) per event, vs the goal, with levers."""
     out = []
     for ev in events:
         kind = race_kind(ev)
@@ -157,24 +169,124 @@ def race_predictor(events: list[dict], acts: list[dict], zones: dict[str, Any], 
             if not sources:
                 continue
             pred_s, notes, splits = median(e["s"] for e in sources), [], []
-            if kind == "marathon":
-                factor, notes = _marathon_corrections(acts, today)
-                pred_s *= factor
+        factor = 1.0
+        if kind == "marathon":
+            factor, more = _marathon_corrections(acts, today)
+            notes = more
+            pred_s *= factor
         goal_s = parse_hms(ev.get("goal_time"))
+        gain = expected_gain_pct(ev["days_out"])
+        # Long-run / volume penalties disappear when there are >= 8 weeks to build them (partly with less time).
+        fixable = min(1.0, ev["days_out"] / 56)
+        # Building long runs / volume is part of the training gain: total improvement capped at GAIN_MAX.
+        race_s = max(pred_s / (1 + (factor - 1) * fixable) * (1 - gain / 100), pred_s * (1 - GAIN_MAX / 100))
+        notes = notes + [f"Race day: −{gain} % typical gain from {ev['days_out'] // 7} weeks of training"
+                         + (" and the long-run / volume penalty built away" if factor > 1 and fixable >= 1 else "")]
         diff_pct = round((pred_s / goal_s - 1) * 100, 1) if goal_s else None
-        status = None if diff_pct is None else "ahead" if diff_pct <= -2 else "on_track" if diff_pct <= 2 else "behind"
+        race_diff_pct = round((race_s / goal_s - 1) * 100, 1) if goal_s else None
+        status = _status(race_diff_pct)
         trend = [{"date": d, "s": v[ev["name"]]} for d, v in sorted((history or {}).items()) if ev["name"] in (v or {})][-60:]
         out.append({
             "event": ev["name"], "date": ev["date"], "kind": kind, "days_out": ev["days_out"],
             "predicted_s": round(pred_s), "predicted": fmt_hms(pred_s),
             "goal": ev.get("goal_time"), "goal_s": goal_s, "diff_s": round(pred_s - goal_s) if goal_s else None,
-            "diff_pct": diff_pct, "status": status,
+            "diff_pct": diff_pct, "status": status, "status_today": _status(diff_pct),
+            "race_day_s": round(race_s), "race_day": fmt_hms(race_s),
+            "race_day_range": f"{fmt_hms(race_s * 0.985)}-{fmt_hms(race_s * 1.015)}",
+            "race_diff_s": round(race_s - goal_s) if goal_s else None, "race_diff_pct": race_diff_pct,
+            "gain_pct": gain, "needed_pct": round((1 - goal_s / pred_s) * 100, 1) if goal_s else None,
+            "levers": levers(kind, ev, acts, zones, today, pred_s, race_s, goal_s, swim, weight, adherence),
             "pace_per_km": fmt_hms(pred_s / RUN_KM[kind]) if kind in RUN_KM else None,
             "goal_pace_per_km": fmt_hms(goal_s / RUN_KM[kind]) if goal_s and kind in RUN_KM else None,
             "sources": [{"source": e["source"], "time": fmt_hms(e["s"])} for e in sources],
             "notes": notes, "splits": splits, "trend": trend,
         })
     return out
+
+
+def _when(today: date, days: int) -> str:
+    return (today + timedelta(days=max(0, days))).strftime("%d %b")
+
+
+def levers(kind: str, ev: dict, acts: list[dict], zones: dict[str, Any], today: date, pred_s: float, race_s: float,
+           goal_s: float | None, swim: dict | None, weight: float | None, adherence: float | None) -> list[dict[str, str]]:
+    """Concrete steps to reach (or keep) the goal: what has to improve, by how much and by when."""
+    if not goal_s:
+        return []
+    out, days, weeks = [], ev["days_out"], max(1, ev["days_out"] // 7)
+    behind = race_s > goal_s * 1.02
+    if kind in RUN_KM:
+        km, run = RUN_KM[kind], zones.get("run") or {}
+        goal_pace = goal_s / km
+        tp, need_tp = parse_hms(run.get("threshold_pace")), goal_pace / THRESHOLD_FACTOR[kind]
+        if tp and tp > need_tp + 1:
+            out.append({"area": "Threshold pace", "step": f"Today {fmt_hms(tp)}/km, the goal needs about {fmt_hms(need_tp)}/km by "
+                        f"{_when(today, days - 14)} (−{tp - need_tp:.0f} s/km, {(tp - need_tp) / weeks:.1f} s per week). One threshold "
+                        "session per week (e.g. 3 × 10 min → 2 × 20 min at threshold pace), make it longer every 2 weeks."})
+        if kind == "marathon":
+            runs6 = _since(acts, "run", today - timedelta(days=42))
+            longest = max((a.get("distance_km") or 0 for a in runs6), default=0)
+            weekly = sum(a.get("distance_km") or 0 for a in _since(acts, "run", today - timedelta(days=28))) / 4
+            if longest < 32:
+                out.append({"area": "Long run", "step": f"Longest run in 6 weeks: {longest:.0f} km. Build to 32-35 km by "
+                            f"{_when(today, days - 28)}: +2 km every 1-2 weeks, every 4th week shorter."})
+            if weekly < 55:
+                out.append({"area": "Running volume", "step": f"{weekly:.0f} km per week now; go to 55-65 km by "
+                            f"{_when(today, days - 35)}, at most +10 % per week, mostly easy (zone 2)."})
+            out.append({"area": "Goal pace", "step": f"From {_when(today, days - 70)}: the last 6-12 km of the long run "
+                        f"and one weekly block of 2-3 × 5 km at goal pace {fmt_hms(goal_pace)}/km, to learn the pace and fuelling."})
+        elif behind:
+            out.append({"area": "Goal pace", "step": f"Weekly intervals at goal pace {fmt_hms(goal_pace)}/km "
+                        f"(e.g. 4-5 × {'1 km' if km <= 10 else '3 km'}), shorter recoveries every 2 weeks."})
+    elif kind == "70.3":
+        ftp, css = (zones.get("bike") or {}).get("ftp"), (swim or {}).get("css_s")
+        mass = (weight or 75) + 9
+        opts = []
+        if ftp:
+            t0 = TRI_703["bike_km"] * 1000 / bike_speed(ftp * TRI_703["bike_ftp"], mass)
+            t1 = TRI_703["bike_km"] * 1000 / bike_speed(ftp * 1.05 * TRI_703["bike_ftp"], mass)
+            opts.append((t0 - t1, {"area": "Bike (FTP)", "step": f"FTP {ftp} → {round(ftp * 1.05)} W (+5 %) saves "
+                         f"~{fmt_hms(t0 - t1)} on 90 km. Two quality rides per week (sweet spot 3 × 15 min, later 2 × 20 min at threshold)."}))
+        else:
+            opts.append((0, {"area": "Bike (FTP)", "step": "Do an FTP test (20 min or ramp) so power targets and the bike split are precise."}))
+        if css:
+            saved = 3 * 1.05 * TRI_703["swim_km"] * 10
+            opts.append((saved, {"area": "Swim (CSS)", "step": f"CSS {fmt_hms(css)} → {fmt_hms(css - 3)}/100 m saves ~{fmt_hms(saved)}. "
+                         "Two swims per week: technique drills + 8-10 × 100 m at CSS."}))
+        else:
+            opts.append((0, {"area": "Swim (CSS)", "step": "Do a 400 m / 200 m CSS test (Settings → Athlete) - the swim split is a guess."}))
+        saved = 10 * 21.0975 * 1.08
+        opts.append((saved, {"area": "Run off the bike", "step": f"10 s/km faster saves ~{fmt_hms(saved)}. One brick per week "
+                     "in build/peak (ride + 15-30 min at race pace) to cut the fade off the bike."}))
+        out += [o for _, o in sorted(opts, key=lambda x: -x[0])]
+    if adherence is not None and adherence < 80:
+        out.insert(0, {"area": "Consistency", "step": f"Only {adherence:.0f} % of planned sessions done in the last 4 weeks. "
+                       "Consistency is the biggest lever: plan sessions you can do, move rather than skip."})
+    if behind and (shortfall := (1 - goal_s / race_s) * 100) > 2:
+        out.append({"area": "Goal", "step": f"Even with typical progress race day lands at ~{fmt_hms(race_s)} "
+                    f"({shortfall:.1f} % slower than the goal). Close the gap with the steps above"
+                    + (f", or set {fmt_hms(race_s * 0.99)}-{fmt_hms(race_s * 1.01)} as a realistic goal." if shortfall > 4 else ".")})
+    return out[:5]
+
+
+OUTLOOK_STATUS = {"ahead": "ahead", "on_track": "on track", "behind": "behind"}
+
+
+def align_outlook(coach: dict[str, Any] | None, predictor: list[dict[str, Any]] | None) -> None:
+    """One verdict everywhere: the race outlook takes on_track and the race-day range from the race predictor."""
+    if not isinstance(coach, dict):
+        return
+    outlook = coach.setdefault("race_outlook", [])
+    for p in predictor or []:
+        if not p.get("status"):
+            continue
+        o = next((o for o in outlook if str(o.get("event", "")).strip().lower() == p["event"].lower()), None)
+        if o is None:
+            first = (p.get("levers") or [{}])[0]
+            o = {"event": p["event"], "assessment": f"Today {p['predicted']}, race day ~{p['race_day']} with normal progress "
+                 f"(goal {p['goal']}).", "key_focus": first.get("step", ""), "phase_focus": [], "source": "script"}
+            outlook.append(o)
+        o["on_track"], o["projected"] = OUTLOOK_STATUS[p["status"]], p["race_day_range"]
 
 
 def record_predictions(store: dict[str, Any], predictions: list[dict[str, Any]], today: date, keep_days: int = 400) -> None:
@@ -407,7 +519,8 @@ def analyse(store: dict[str, Any], summary: dict[str, Any], config: dict[str, An
         "swim": swim,
         "bricks": brick,
         "predictor": race_predictor(events, acts, summary.get("zones") or {}, store.get("race_predictions") or {}, today,
-                                    swim, brick, latest_weight(store.get("daily") or {}, athlete), store.get("predictor_history")),
+                                    swim, brick, latest_weight(store.get("daily") or {}, athlete), store.get("predictor_history"),
+                                    (summary.get("adherence") or {}).get("rate")),
         "projection": race_projection(summary["fitness"]["series"], acts, summary.get("season"), summary.get("focus_event"), today),
         "injury": injury_risk(acts, summary.get("form"), store.get("gear"), today),
     }
