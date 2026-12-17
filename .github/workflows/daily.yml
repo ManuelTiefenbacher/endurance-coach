@@ -72,6 +72,8 @@ jobs:
     timeout-minutes: 45   # hard stop; each user's AI step has its own budget before falling back
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}   # latest data, not the commit at trigger time (runs queue behind each other)
 
       - uses: actions/setup-python@v5
         with:
