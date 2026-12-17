@@ -132,6 +132,17 @@ Settings → *Training time* → **Daily run with AI coach** (full hours, *Off* 
 seconds without installing anything, and starts the real pipeline only when a user is due. GitHub schedules are
 often 10–60 min late; a run still counts up to 4 h after its time, once per day (no retry every hour after a failure).
 
+### Push notifications (one-time setup)
+
+```powershell
+.\.venv\Scripts\python -m coach.notify --new-key > vapid.pem
+gh secret set VAPID_PRIVATE_KEY < vapid.pem; Remove-Item vapid.pem
+```
+
+The key signs the messages (Web Push / VAPID); its public half is published as `push-key.json`. Browser
+subscriptions are sealed with `SESSION_PRIVATE_KEY` (`data/<login>/push.sealed`), so nobody reading the repo can
+send messages to your phone. No email is used. Without the secret, the notification settings stay disabled.
+
 ## Daily use
 
 - The dashboard updates every morning automatically.
@@ -236,12 +247,30 @@ often 10–60 min late; a run still counts up to 4 h after its time, once per da
   Garmin with cadence targets; unchecked: outdoor rides), events (name, date, sport, distance, goal time,
   priority A = main race with full taper, B = important race with short taper, C = training race without
   taper), main goals, injuries/constraints and athlete numbers (max/resting HR, LTHR, FTP, CSS, weight).
-  Max HR, resting HR, LTHR and FTP have **Use from data**: the value from your Garmin data (and its source) is shown
+  Max HR, resting HR, LTHR, FTP and CSS have **Use from data**: the value from your Garmin data (and its source) is shown
   and used instead of a typed number.
   Saving encrypts the settings and starts a short run (no Garmin sync) that stores them and - with
   *Replan with AI now* - asks the AI for a new plan. The settings override `config/users/<login>.yaml`
   key by key (the YAML stays the default); rest days are binding for the AI and the rule-based advice.
   The more you fill in, the more precise the workout targets.
+- **Race predictor** (Events section): predicted finish time per event from three sources - Garmin's race
+  predictor, a Riegel formula over your best recent efforts and your threshold pace/power (triathlons: swim from
+  CSS, bike from FTP, run with a fatigue factor plus transitions) - with the gap to your goal and the 8-week trend.
+- **Race-day form projection** (Events section): fitness (CTL), fatigue (ATL) and form (TSB) projected to each
+  A race from the season plan's weekly hours and your typical load per hour. Target form on race day is +5 to +25;
+  the card says if the taper leaves you too tired or too fresh (losing fitness).
+- **Injury risk** (Health section): acute:chronic load ratio, run volume jump vs the 4 previous weeks, hard
+  days in a row, long run share and shoe mileage (Garmin gear, warning at 75 % of the shoe's life, default 600 of 800 km). A red banner on top when high.
+- **Swim technique** (Health section): pace per 100 m, SWOLF and strokes per length vs your earlier swims,
+  CSS (critical swim speed) from a 400 m / 200 m test (Settings → Athlete; *Use from data* takes the latest
+  test or estimates it) and drills for what to work on.
+- **Brick sessions** (bike directly followed by a run): detected from your activities (run starting within
+  30 min after a ride), with run pace off the bike vs your normal runs. The AI plans bricks in the build/peak phases
+  for triathlons; *Send to Garmin* creates two workouts (bike + run) on the same day.
+- **🔔 Push notifications** (Settings → *Notifications*, per device): today's focus in the morning (or after your
+  daily run), injury-risk warnings, race predictor changes and a weekly summary on Mondays. Sent only between 07:00 and 21:30
+  your time; each message at most once. **iPhone** (iOS 16.4+): Safari → Share → *Add to Home Screen*, open the
+  app from the home screen, log in, then turn notifications on. **Android**: Chrome directly (installing is optional).
 
 ## Local development
 
@@ -252,7 +281,7 @@ $env:DASHBOARD_PASSWORD = "demo"
 .\.venv\Scripts\python -m pytest -q
 ```
 
-Log in with `manuel` / `demo`. Pipeline options: `--user LOGIN` (default: all users; required for notes, chat and Garmin requests), `--days N` (re-sync window), `--note "..."`, `--note-enc '<envelope json>'`, `--mood 1-5`, `--chat-enc '<envelope json>'` (answer a chat question only), `--garmin-enc '<envelope json>'` (send a workout to Garmin only), `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
+Log in with `manuel` / `demo`. Pipeline options: `--user LOGIN` (default: all users; required for notes, chat and Garmin requests), `--days N` (re-sync window), `--note "..."`, `--note-enc '<envelope json>'`, `--mood 1-5`, `--chat-enc '<envelope json>'` (answer a chat question only), `--garmin-enc '<envelope json>'` (send a workout to Garmin only), `--push-enc '<envelope json>'` (subscribe/unsubscribe/test push only), `--nightly` (queue the morning push messages), `--no-ai`, `--no-sync`, `--today YYYY-MM-DD`.
 
 ## Notes and limitations
 

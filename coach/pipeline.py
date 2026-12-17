@@ -42,7 +42,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from . import accounts, ai, crypto, garmin_workout, metrics, schedule
+from . import accounts, ai, crypto, garmin_workout, insights, metrics, notify, schedule
 from . import settings as settings_mod
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,6 +78,7 @@ class User:
     config: dict[str, Any]
     demo: bool = False
     session: dict[str, Any] | None = field(default=None, repr=False)  # unsealed dashboard payload of this run
+    scheduled: bool = False  # this run is the user's daily run (sends "today's focus")
 
     @property
     def locked(self) -> bool:
@@ -289,6 +290,7 @@ def build_site(site_dir: Path, users: list[User]) -> None:
     index.write_text(html, encoding="utf-8")
     token, repo = os.getenv("DISPATCH_TOKEN"), os.getenv("GITHUB_REPOSITORY", "")
     accounts.public_key_file(site_dir)
+    notify.key_file(site_dir)
     for user in users:  # each user's data sits in u/<login>/, encrypted with their own password
         password = user.password
         if not user.store_path.exists() or not (password or user.locked):
@@ -317,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--garmin-enc", default="", help="workout encrypted by the dashboard: create + schedule it in Garmin")
     parser.add_argument("--settings-enc", default="", help="training settings encrypted by the dashboard (saved, then replanned)")
     parser.add_argument("--session-enc", default="", help="sealed dashboard payload: password of a self-service account + action")
+    parser.add_argument("--push-enc", default="", help="push notification request encrypted by the dashboard (subscribe/unsubscribe/test)")
+    parser.add_argument("--nightly", action="store_true", help="the nightly run: queues today's focus for users without a daily run")
     parser.add_argument("--mood", type=int, choices=range(1, 6), help="self-rated mood 1 (awful) - 5 (great)")
     parser.add_argument("--scheduled", action="store_true", help="hourly check: run sync + AI for users whose daily run time is due")
     parser.add_argument("--no-ai", action="store_true", help="skip the AI, use rule-based advice")
@@ -333,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
         log.error("Unknown user %r - add config/users/%s.yaml", wanted, wanted)
         return 2
     personal = any(x.strip() for x in (args.note, args.note_enc, args.chat_enc, args.garmin_enc, args.settings_enc,
-                                       args.session_enc)) or args.mood
+                                       args.session_enc, args.push_enc)) or args.mood
     if personal and not wanted and len(users) > 1:
         log.error("--user is required for notes, mood, chat and Garmin requests")
         return 2
@@ -344,6 +348,7 @@ def main(argv: list[str] | None = None) -> int:
         log.info("Daily runs due: %s", ", ".join(due) or "none")
         targets, args.no_ai = [u for u in targets if u.id in due], False
         for user in targets:
+            user.scheduled = True
             if user.locked and (pw := accounts.load_autorun(user.dir)):
                 user.session = {"user": user.id, "password": pw}
     if args.session_enc.strip() and (code := attach_session(targets[0], args.session_enc)):
@@ -372,6 +377,8 @@ def main(argv: list[str] | None = None) -> int:
     if not done and not (not wanted and any(u.locked for u in users)) and not args.scheduled:
         log.error("No user processed - is DASHBOARD_PASSWORD (or DASHBOARD_PASSWORD_<USER>) set?")
         return 2
+    if not args.demo:
+        notify.flush_due(DATA_DIR, schedule_file())
     if args.site:
         # Re-read the user list: an admin run may have created or deleted an account.
         sessions = {u.id: u.session for u in users}
@@ -382,6 +389,39 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::Pipeline failed for: {', '.join(failed)}")
         return 1 if wanted or len(failed) == done else 0
     return 0
+
+
+def from_data(store: dict[str, Any], config: dict[str, Any], today: date) -> dict[str, Any]:
+    """Values the settings' "Use from data" buttons show (Garmin data only, settings ignored)."""
+    out = metrics.values_from_data(store, config.get("athlete") or {}, today)
+    swims = [a for a in (store.get("activities") or {}).values() if a.get("sport") == "swim"
+             and (a.get("date") or "") >= (today - timedelta(days=120)).isoformat()]
+    css = insights.css_estimate(swims)
+    out["css_swim"] = {"value": metrics.fmt_hms(css) if css else None,
+                       "source": "97 % of your best swim pace ≥ 800 m (last 120 days)" if css else "no swims in the last 120 days"}
+    return out
+
+
+def queue_push(user: User, store: dict[str, Any], summary: dict[str, Any], config: dict[str, Any], today: date,
+               args: argparse.Namespace) -> None:
+    """Queue new push messages (sent now in the daytime, otherwise by the hourly check in the morning)."""
+    n = notify.devices(user.dir)
+    push = store.setdefault("push", {})
+    push["devices"] = n
+    if not n:
+        return
+    coach_cfg = config.get("coach") or {}
+    daily_run = schedule.parse_time(coach_cfg.get("daily_run"))
+    focus = user.scheduled or (args.nightly and not daily_run)
+    # Accounts that are neither in the nightly run nor have a daily run get the weekly review with any Monday run.
+    weekly = focus or (not daily_run and user.locked and not args.nightly)
+    msgs = notify.compose(store, summary, store.get("coach") or {}, today, focus=focus, weekly=weekly)
+    if not msgs:
+        return
+    notify.enqueue(user.dir, msgs)
+    schedule.set_push_pending(schedule_file(), user.id, True, coach_cfg.get("timezone") or "Europe/Vienna")
+    push["recent"] = ([{k: m[k] for k in ("title", "body", "kind", "date")} for m in msgs] + (push.get("recent") or []))[:12]
+    log.info("Queued %d push message(s) for %s", len(msgs), user.id)
 
 
 def schedule_file() -> Path:
@@ -493,7 +533,7 @@ def run_user(user: User, args: argparse.Namespace) -> int:
                 crypto.save_encrypted(store_path, store, password)
             return 0
     if not args.demo:
-        quick = args.chat_enc.strip() or args.garmin_enc.strip() or args.settings_enc.strip()
+        quick = args.chat_enc.strip() or args.garmin_enc.strip() or args.settings_enc.strip() or args.push_enc.strip()
         if not args.no_sync and not quick:  # answered from stored data
             if not user.locked:
                 sync_garmin(store, args.days, today, user)
@@ -553,6 +593,21 @@ def run_user(user: User, args: argparse.Namespace) -> int:
         crypto.save_encrypted(store_path, store, password)
         return 0
 
+    if args.push_enc.strip():
+        try:
+            req = crypto.decrypt_json(json.loads(args.push_enc), password)
+        except Exception as exc:  # noqa: BLE001
+            log.error("Could not decrypt the push request: %s", exc)
+            return 1
+        res = notify.handle_request(user.dir, req if isinstance(req, dict) else {})
+        log.info("Push %s: %s", req.get("action") if isinstance(req, dict) else "?", res["message"])
+        push = store.setdefault("push", {})
+        push.update(devices=notify.devices(user.dir), last={**res, "action": req.get("action"), "id": req.get("id"),
+                                                            "at": accounts.now_iso()})
+        store["updated_at"] = accounts.now_iso()
+        crypto.save_encrypted(store_path, store, password)
+        return 0
+
     if args.chat_enc.strip():
         try:
             sent = crypto.decrypt_json(json.loads(args.chat_enc), password)
@@ -566,6 +621,8 @@ def run_user(user: User, args: argparse.Namespace) -> int:
         return 0
 
     summary = metrics.build_summary(store, config, today)
+    insights.analyse(store, summary, config, today)
+    insights.record_predictions(store, summary["predictor"], today)
     result = garmin_workout.split_advice(run_coach(store, summary, config, today, use_ai=not args.no_ai))
     garmin_workout.split_advice(store.get("coach"))
     result["generated_at"] = datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds")
@@ -589,8 +646,10 @@ def run_user(user: User, args: argparse.Namespace) -> int:
     record_outlook(store)
     store["config"] = {"events": summary["events"], "athlete_name": config.get("athlete", {}).get("name"), "user": user.id,
                        "settings": settings_mod.editable(config), "settings_saved_at": store.get("settings_saved_at"),
-                       "from_data": metrics.values_from_data(store, config.get("athlete") or {}, today)}
+                       "from_data": from_data(store, config, today)}
     store["updated_at"] = result["generated_at"]
+    if not args.demo:
+        queue_push(user, store, summary, config, today, args)
     prune(store, today)
 
     crypto.save_encrypted(store_path, store, password)

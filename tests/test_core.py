@@ -897,3 +897,150 @@ def test_strides_after_an_easy_run_stay_separate_fast_repeats():
     assert steps[1]["numberOfIterations"] == 6 and work["endConditionValue"] == 20 and rec["endConditionValue"] == 60
     # 20 s is too short for heart rate: pace even though Z5 is set to heart rate, faster than Z5 pace
     assert work["targetType"]["workoutTargetTypeKey"] == "pace.zone" and 1000 / work["targetValueTwo"] < 4 * 60
+
+
+# ---------------------------------------------------------------- race predictor, projection, injury, swim, bricks, push
+
+def _run(d, km, pace, hr, aid, hour=7):
+    return {"id": aid, "date": d.isoformat(), "start": f"{d.isoformat()} {hour:02d}:00:00", "sport": "run",
+            "distance_km": km, "duration_min": km * pace, "pace": pace, "avg_hr": hr}
+
+
+def test_race_predictor_marathon_and_703_with_status():
+    from datetime import timedelta
+    from coach import insights
+    today = date(2026, 12, 1)
+    acts = [_run(today - timedelta(days=10), 10, 4.2, 168, 1), _run(today - timedelta(days=5), 30, 5.0, 140, 2)]
+    acts += [_run(today - timedelta(days=d), 12, 5.2, 140, 10 + d) for d in range(1, 29, 2)]
+    zones = {"run": {"threshold_pace": "4:15", "lthr": 180}, "bike": {"ftp": 260}}
+    events = [{"name": "Marathon", "date": "2027-04-18", "days_out": 138, "sport": "run", "distance": "marathon", "goal_time": "3:10:00"},
+              {"name": "70.3", "date": "2027-08-29", "days_out": 271, "sport": "tri", "distance": "70.3", "goal_time": "5:00:00"}]
+    out = insights.race_predictor(events, acts, zones, {"marathon_s": 11500}, today,
+                                  swim={"css_s": 100}, brick={"fade_pct": 6}, weight=75)
+    m, t = out
+    assert m["kind"] == "marathon" and len(m["sources"]) == 3
+    assert 3 * 3600 < m["predicted_s"] < 3.5 * 3600
+    assert m["status"] in ("ahead", "on_track", "behind") and m["goal_pace_per_km"] == "4:30"
+    assert t["kind"] == "70.3" and [s["leg"] for s in t["splits"]][0].startswith("Swim")
+    swim_s = metrics.parse_hms(t["splits"][0]["time"])
+    assert swim_s == pytest.approx(19 * 105, abs=2)  # CSS 1:40 x 1.05 over 1.9 km
+    store = {}
+    insights.record_predictions(store, out, today)
+    assert store["predictor_history"][today.isoformat()]["Marathon"] == m["predicted_s"]
+
+
+def test_injury_risk_flags_mileage_jump_and_worn_shoes_with_stable_keys():
+    from datetime import timedelta
+    from coach import insights
+    today = date(2026, 12, 6)
+    acts = [_run(today - timedelta(days=d), 6, 5.5, 140, d) for d in range(8, 35, 3)]  # ~16 km per week before
+    acts += [_run(today - timedelta(days=d), 10, 5.5, 140, 100 + d) for d in range(0, 5)]  # 50 km this week
+    gear = [{"id": "a", "name": "Pegasus", "kind": "shoes", "km": 820, "max_km": None},
+            {"id": "b", "name": "Bike", "kind": "bike", "km": 5000}]
+    r = insights.injury_risk(acts, {"acwr": 1.6}, gear, today)
+    keys = {w["key"] for w in r["warnings"]}
+    assert "mileage-2026-W49-high" in keys and "acwr-2026-W49-high" in keys and "shoe-a-high" in keys
+    assert r["level"] == "high" and [s["name"] for s in r["shoes"]] == ["Pegasus"]
+    assert insights.injury_risk(acts[:9], None, [], today)["level"] == "low"
+
+
+def test_css_test_beats_estimate_and_swim_tips():
+    from datetime import timedelta
+    from coach import insights
+    today = date(2026, 12, 1)
+    assert insights.css_from_test("7:20", "3:30") == 115
+    swims = [{"id": i, "date": (today - timedelta(days=i * 5)).isoformat(), "sport": "swim", "distance_km": 2.0,
+              "pace": 2.0, "swolf": 40, "stroke_rate": 22} for i in range(1, 8)]
+    s = insights.swim_analysis(swims, {"css_test_400": "7:20", "css_test_200": "3:30", "css_test_date": "2026-11-20"}, today)
+    assert s["css"] == "1:55" and "test" in s["css_source"] and not s["test_due"]
+    assert any("Stroke rate" in t for t in s["tips"]) and s["paces"][2]["pace"] == "1:53–1:57"
+    est = insights.swim_analysis(swims, {}, today)
+    assert est["css_s"] == pytest.approx(120 * 0.97) and est["test_due"]
+    assert insights.swim_analysis([], {}, today) is None
+
+
+def test_bricks_detect_run_off_the_bike_and_its_fade():
+    from datetime import timedelta
+    from coach import insights
+    today = date(2026, 12, 1)
+    d = today - timedelta(days=3)
+    bike = {"id": 1, "date": d.isoformat(), "start": f"{d.isoformat()} 08:00:00", "sport": "bike", "duration_min": 90, "distance_km": 45}
+    brick_run = {**_run(d, 5, 5.5, 150, 2), "start": f"{d.isoformat()} 09:33:00"}
+    later_run = {**_run(d, 5, 5.0, 150, 3), "start": f"{d.isoformat()} 18:00:00"}
+    normal = [_run(today - timedelta(days=k), 10, 5.0, 150 + k % 3, 10 + k) for k in range(4, 12)]
+    b = insights.bricks([bike, brick_run, later_run, *normal], today)
+    assert b["count_total"] == 1 and b["recent"][0]["gap_min"] == 3
+    assert b["fade_pct"] == pytest.approx(10.0) and any("slower" in t for t in b["tips"])
+    assert insights.bricks(normal, today) is None
+
+
+def test_race_projection_reaches_race_day_with_taper():
+    from datetime import timedelta
+    from coach import insights
+    today = date(2026, 12, 1)
+    series = [{"date": (today - timedelta(days=i)).isoformat(), "load": 80, "ctl": 70, "atl": 80, "tsb": -10} for i in range(28, -1, -1)]
+    focus = {"name": "M", "date": (today + timedelta(days=60)).isoformat(), "days_out": 60, "sport": "run"}
+    p = insights.race_projection(series, [], None, focus, today)
+    assert p["race_day"]["date"] == focus["date"] and p["basis"] == "current load"
+    assert p["race_day"]["tsb"] > 0 and p["state"] in ("on_target", "too_fresh", "too_tired")
+    assert insights.race_projection(series, [], None, None, today) is None
+
+
+def test_brick_becomes_bike_and_run_workouts_for_garmin():
+    from coach.garmin_workout import sessions
+    out = sessions({"date": "2026-09-20", "sport": "brick", "title": "Brick", "duration_min": 105, "intensity": "race-pace",
+                    "structure": "15 min warm-up, 60 min zone 3 (190-210 W), then 20 min run at 4:40-4:50 min/km, 5 min walk."})
+    assert [(s["sport"], s["duration_min"]) for s in out] == [("bike", 85), ("run", 20)]
+    assert "W" in out[0]["structure"] and out[1]["structure"].startswith("20 min run")
+
+
+def test_schedule_push_pending_survives_daily_run_changes_and_respects_window(tmp_path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from coach import schedule
+    f = tmp_path / "schedule.json"
+    schedule.update(f, "anna", "06:00", "Europe/Vienna")
+    schedule.set_push_pending(f, "anna", True)
+    schedule.update(f, "anna", None, "Europe/Vienna")
+    assert schedule.load(f)["anna"].get("push_pending") and "daily_run" not in schedule.load(f)["anna"]
+    night = datetime(2026, 12, 1, 3, 0, tzinfo=ZoneInfo("UTC"))  # 04:00 Vienna
+    morning = datetime(2026, 12, 1, 7, 0, tzinfo=ZoneInfo("UTC"))  # 08:00 Vienna
+    assert schedule.push_due(f, night) == [] and schedule.push_due(f, morning) == ["anna"]
+    schedule.set_push_pending(f, "anna", False)
+    assert "anna" not in schedule.load(f)
+
+
+def test_push_messages_are_sent_once_and_predictor_flips_only():
+    from coach import notify
+    today = date(2026, 12, 7)  # Monday
+    store = {}
+    summary = {"injury": {"warnings": [{"key": "acwr-2026-W50-warn", "level": "warn", "title": "Load spike", "detail": "d", "advice": "a"}]},
+               "predictor": [{"event": "M", "status": "on_track", "diff_s": 30, "predicted": "3:10:30", "goal": "3:10:00"}],
+               "season": {"weeks": [{"week": "2026-11-30", "target_h": 8, "phase": "base"}, {"week": "2026-12-07", "target_h": 9, "phase": "build"}]},
+               "weekly_volume": [{"week": "2026-11-30", "total_hours": 7.5}], "adherence": {"weeks": [{"week": "2026-11-30", "rate": 80}]}}
+    coach = {"today": {"sport": "run", "title": "Tempo run", "duration_min": 65, "intensity": "tempo", "date": today.isoformat()},
+             "today_focus": {"title": "Sleep 8 h"}}
+    first = notify.compose(store, summary, coach, today, focus=True, weekly=True)
+    assert {m["kind"] for m in first} == {"injury", "weekly", "focus"}  # first predictor status is stored silently
+    focus = next(m for m in first if m["kind"] == "focus")
+    assert focus["title"] == "🏃 Today: Tempo run" and "1:05 h" in focus["body"] and "Sleep 8 h" in focus["body"]
+    assert "7.5 h of 8 h" in next(m for m in first if m["kind"] == "weekly")["body"]
+    summary["predictor"][0].update(status="behind", diff_s=400)
+    again = notify.compose(store, summary, coach, today, focus=True, weekly=True)
+    assert [m["kind"] for m in again] == ["predictor"]
+
+
+def test_extract_gear_reads_shoes_and_fetches_missing_distance():
+    from coach.garmin import extract_gear
+    items = [{"uuid": "ab-cd", "displayName": "Pegasus 40", "gearTypeName": "Shoes", "maximumMeters": 800000, "gearStatusName": "active"},
+             {"uuid": "ef", "customMakeModel": "Canyon", "gearTypeName": "Bike"}]
+    g = extract_gear(items, lambda uid: {"totalDistance": 412000.0} if uid == "ab-cd" else None)
+    shoe = next(x for x in g if x["kind"] == "shoes")
+    assert shoe["name"] == "Pegasus 40" and shoe["km"] == 412 and shoe["max_km"] == 800 and not shoe.get("retired")
+
+
+def test_vapid_subject_is_accepted_by_py_vapid(monkeypatch):
+    from py_vapid import _check_sub
+    from coach import notify
+    monkeypatch.setenv("GITHUB_REPOSITORY", "Me/endurance-coach")
+    assert _check_sub(notify._subject())

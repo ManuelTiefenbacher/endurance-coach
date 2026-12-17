@@ -6,6 +6,12 @@
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <meta name="theme-color" content="#0d1218" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icon-180.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Coach" />
   <title>Endurance Coach</title>
   <link rel="stylesheet" href="styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js" defer></script>
@@ -53,6 +59,7 @@
 
     <div id="ai-warn" class="ai-warn" hidden></div>
     <div id="illness" class="ill-warn" hidden></div>
+    <div id="injury" class="ill-warn" hidden></div>
 
     <details class="sec" id="sec-coach" open>
       <summary><span class="sec-t">Coach</span><span class="sec-x" id="x-coach"></span></summary>
@@ -82,6 +89,11 @@
           <article class="panel"><h2>Patterns <span class="hint">sleep, stress &amp; recovery</span></h2><div id="patterns"></div></article>
           <article class="panel"><h2>Health &amp; recovery <b data-src="ai"></b></h2><ul id="tips" class="tips"></ul></article>
         </section>
+        <section class="row r-insights3">
+          <article class="panel" id="injury-card"></article>
+          <article class="panel" id="swim-card" hidden></article>
+          <article class="panel" id="brick-card" hidden></article>
+        </section>
       </div>
     </details>
 
@@ -89,6 +101,10 @@
       <summary><span class="sec-t">Events · Race outlook</span><span class="sec-x" id="x-event"></span></summary>
       <div class="sec-b">
         <section id="spotlight" class="spotlight"></section>
+        <section class="row r-season">
+          <article class="panel" id="predictor-card" hidden></article>
+          <article class="panel" id="projection-card" hidden></article>
+        </section>
         <section class="row r-season">
           <article class="panel"><h2>Season plan <span class="hint">target vs actual hours per week</span> <b data-src="script"></b></h2><div class="chart"><canvas id="chart-season"></canvas></div><div id="season-legend" class="ot-legend"></div></article>
           <article class="panel" id="zones-card"></article>
@@ -241,9 +257,24 @@
           <label>Resting heart rate <span class="set-u"><input name="athlete.resting_hr" type="number" min="25" max="110" /> bpm<button type="button" class="set-fd" data-for="resting_hr">Use from data</button></span><small class="set-src"></small></label>
           <label>Lactate threshold heart rate (run) <span class="set-u"><input name="athlete.lthr_run" type="number" min="100" max="220" /> bpm<button type="button" class="set-fd" data-for="lthr_run">Use from data</button></span><small class="set-src"></small></label>
           <label>Functional threshold power (FTP, bike) <span class="set-u"><input name="athlete.ftp_bike" type="number" min="50" max="600" /> W<button type="button" class="set-fd" data-for="ftp_bike">Use from data</button></span><small class="set-src"></small></label>
-          <label>Critical swim speed (CSS) <span class="set-u"><input name="athlete.css_swim" pattern="\d{1,2}:\d{2}" placeholder="1:45" /> /100 m</span></label>
+          <label>Critical swim speed (CSS) <span class="set-u"><input name="athlete.css_swim" pattern="\d{1,2}:\d{2}" placeholder="1:45" /> /100 m<button type="button" class="set-fd" data-for="css_swim">Use from data</button></span><small class="set-src"></small></label>
+          <label title="Critical swim speed (CSS) test: after a warm-up swim 400 m all out, rest 5-10 min, then 200 m all out">CSS test · 400 m time <input name="athlete.css_test_400" pattern="\d{1,2}:\d{2}" placeholder="7:20" /></label>
+          <label title="Critical swim speed (CSS) test: 200 m all out after the 400 m">CSS test · 200 m time <input name="athlete.css_test_200" pattern="\d{1,2}:\d{2}" placeholder="3:25" /></label>
+          <label>CSS test date <input name="athlete.css_test_date" type="date" /></label>
           <label>Coach language <input name="coach.language" maxlength="30" placeholder="English" /></label>
         </div>
+        <p class="muted small set-hint">CSS test times override the critical swim speed: CSS = (400 m time − 200 m time) ÷ 2 per 100 m. Repeat the test every 6–8 weeks.</p>
+      </fieldset>
+      <fieldset id="set-push"><legend>Notifications on this device</legend>
+        <p class="muted small">Push messages to this phone or computer: injury warnings, a weekly review on Mondays, race prediction changes and each morning your focus and the type of today's training. Messages are only sent between 07:00 and 21:30.</p>
+        <p id="push-ios" class="muted small set-hint" hidden>iPhone / iPad: notifications need the dashboard as an app. Tap <b>Share → Add to Home Screen</b>, open it from the home screen, log in there and switch them on. (Requires iOS 16.4 or newer.)</p>
+        <div class="push-row">
+          <button id="push-on" class="btn" type="button">🔔 Turn on</button>
+          <button id="push-test" class="btn ghost" type="button">Send a test</button>
+          <button id="push-off" class="btn ghost" type="button">Turn off</button>
+        </div>
+        <p id="push-msg" class="muted small"></p>
+        <ul id="push-recent" class="push-recent"></ul>
       </fieldset>
       <div class="set-foot">
         <label title="Ask the AI for a new plan with these settings right away"><input id="set-ai" type="checkbox" checked /> Replan with AI now</label>

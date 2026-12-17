@@ -52,6 +52,14 @@ const GLOSSARY = {
     "https://help.trainingpeaks.com/hc/en-us/articles/204071764-Form-TSB"],
   pmc: ["Performance Management Chart: fitness (CTL), fatigue (ATL) and form (TSB) built from daily training load (TSS-like). The standard model for planning build and taper.",
     "https://www.trainingpeaks.com/learn/articles/what-is-the-performance-management-chart/"],
+  predictor: ["Finish time with your fitness today: the median of independent estimates – your best recent hard run scaled with the Riegel formula, your threshold pace and Garmin's race prediction. Marathons get a penalty if long runs or weekly distance are still short. 70.3 = swim from critical swim speed + bike from FTP (physics model) + half marathon off the bike + transitions.",
+    "https://en.wikipedia.org/wiki/Peter_Riegel"],
+  injury: ["Script checks for common causes of running overuse injuries: weekly running distance rising > 30 %, load ratio (ATL/CTL) > 1.3, one long run taking > 40 % of the week, a long run growing > 20 %, and shoes past ~800 km.",
+    "https://doi.org/10.1136/bjsports-2015-095788"],
+  css: ["Critical swim speed (CSS): the pace you can hold for about 30 min, the swim threshold. Test: 400 m and 200 m all out; CSS = (400 m time − 200 m time) ÷ 2 per 100 m. SWOLF = time + strokes per length (lower = more efficient).",
+    "https://www.swimsmooth.com/training/critical-swim-speed"],
+  brick: ["A brick is a ride followed straight away by a run – it teaches the legs to run after cycling. 'Run off the bike' compares the brick run pace with your normal runs at the same heart rate.",
+    "https://www.trainingpeaks.com/blog/brick-workouts-for-triathletes/"],
   acwr: ["Acute:chronic workload ratio = ATL / CTL. 0.8-1.3 is the 'sweet spot'; above 1.5 load is rising faster than your body has adapted, raising injury risk (Gabbett 2016).",
     "https://doi.org/10.1136/bjsports-2015-095788"],
   load: ["Training load per session: Garmin's EPOC-based load (falls back to Banister TRIMP from heart rate). Plays the same role as TrainingPeaks' TSS (Training Stress Score, 100 = one hour at threshold) in the fitness/fatigue model.",
@@ -411,7 +419,8 @@ async function trackRun(job) {
         }
       }
       const mine = job.kind === "chat" ? (d?.chat || []).some((c) => c.id === job.chatId)
-        : job.kind === "garmin" ? (d?.garmin_push || {})[job.key]?.id === job.pushId : true;
+        : job.kind === "garmin" ? (d?.garmin_push || {})[job.key]?.id === job.pushId
+        : job.kind === "push" ? d?.push?.last?.id === job.pushId : true;
       if (d && d.updated_at !== session.updatedAt && mine) { data = d; break; }
       await sleep(10000);
     }
@@ -424,6 +433,12 @@ async function trackRun(job) {
       if (g.error) show(100, `⚠ Could not send “${esc(g.title)}” to Garmin: ${esc(g.error)}`, "err");
       else if ((g.workout_ids || []).length > 1) { show(100, `✓ “${esc(g.title)}” + 2nd session are in your Garmin calendar as ${g.workout_ids.length} workouts on ${dayLabel(g.date)} – sync your watch to get them.`, "ok"); setTimeout(() => { $("#feel-progress").hidden = true; }, 8000); }
       else { show(100, `✓ “${esc(g.title)}” is in your Garmin calendar on ${dayLabel(g.date)} – sync your watch to get it.`, "ok"); setTimeout(() => { $("#feel-progress").hidden = true; }, 8000); }
+      return;
+    }
+    if (job.kind === "push") {
+      const l = data.push?.last || {};
+      show(100, `${l.ok ? "✓" : "⚠"} ${esc(l.message || "Done")}`, l.ok ? "ok" : "err");
+      if (l.ok) setTimeout(() => { $("#feel-progress").hidden = true; }, 8000);
       return;
     }
     if (kind === "chat") {
@@ -502,6 +517,11 @@ function render(data) {
     if (todayFuel[k] && g && !g.querySelector(".on")) g.querySelector(`[data-v="${todayFuel[k]}"]`)?.classList.add("on");
   });
   safe("illness", () => renderIllness(s.illness));
+  safe("injury", () => renderInjury(s.injury));
+  safe("predictor", () => renderPredictor(s.predictor));
+  safe("projection", () => renderProjection(s.projection));
+  safe("swim", () => renderSwim(s.swim));
+  safe("bricks", () => renderBricks(s.bricks));
   safe("adherence", () => renderAdherence(s.adherence, s.today));
   safe("zones", () => renderZones(s.zones));
   safe("focus", () => renderFocus(coach));
@@ -526,7 +546,7 @@ function render(data) {
   $("#ol-more")?.addEventListener("toggle", (e) => { if (e.target.open && window.Chart) trend(); });
   lazy["sec-coach"] = () => safe("form chart", () => renderFormChart(s));
   lazy["sec-data"] = () => safe("charts", () => renderCharts(s, daily, data));
-  lazy["sec-event"] = () => { safe("prediction trend", () => renderPredTrend(data)); safe("season chart", () => renderSeason(s.season)); if ($("#ol-more")?.open) trend(); };
+  lazy["sec-event"] = () => { safe("projection chart", () => renderProjectionChart(s)); safe("prediction trend", () => renderPredTrend(data)); safe("season chart", () => renderSeason(s.season)); if ($("#ol-more")?.open) trend(); };
   const draw = () => Object.entries(lazy).forEach(([id, fn]) => $(`#${id}`)?.open && fn());
   window.Chart ? draw() : window.addEventListener("load", draw);
 }
@@ -540,13 +560,15 @@ function renderSummaries(s, coach, acts, moods, fuel = {}) {
     + (s.form ? pill(`form · ${esc((FORM_META[s.form.state] || [s.form.state])[0])}`, `fm-${esc(s.form.state)}`) : "")
     + (coach.today ? pill(`${esc(coach.today.sport)} · ${fmtMin(coach.today.duration_min)}`) : "")
     + (s.adherence?.rate != null ? pill(`plan done <b>${s.adherence.rate}%</b>`, s.adherence.rate >= 80 ? "ad-good" : s.adherence.rate >= 60 ? "ad-warn" : "ad-bad") : "")
-    + (s.illness && s.illness.level !== "low" ? pill(`🤒 illness signs · ${esc(s.illness.level)}`, "ad-bad") : "");
+    + (s.illness && s.illness.level !== "low" ? pill(`🤒 illness signs · ${esc(s.illness.level)}`, "ad-bad") : "")
+    + (s.injury && s.injury.level !== "low" ? pill(`🦵 injury risk · ${s.injury.level === "high" ? "high" : "raised"}`, s.injury.level === "high" ? "ad-bad" : "ad-warn") : "");
   const pats = coach.patterns || [], tips = coach.health_tips || [];
   $("#x-health").innerHTML = pill(`${pats.length} patterns`) + pill(`${tips.length} tips`) + `<span class="sx-t">${esc(pats[0]?.finding || tips[0]?.tip || "")}</span>`;
   const outlook = coach.race_outlook || [];
   $("#x-event").innerHTML = (s.events || []).filter((e) => e.days_out >= 0).map((e) => {
     const o = outlook.find((x) => String(x.event || "").toLowerCase().slice(0, 6) === e.name.toLowerCase().slice(0, 6));
-    return pill(`${esc(e.name)} · <b>${e.days_out} d</b> · ${esc((PHASE_META[e.phase] || [e.phase])[0])}${o ? ` · ${esc(o.on_track)}` : ""}`);
+    const pr = (s.predictor || []).find((x) => x.event === e.name);
+    return pill(`${esc(e.name)} · <b>${e.days_out} d</b> · ${esc((PHASE_META[e.phase] || [e.phase])[0])}${pr ? ` · ⏱ ${esc(pr.predicted)}` : ""}${o ? ` · ${esc(o.on_track)}` : ""}`);
   }).join("");
   const m = s.recovery?.metrics || {}, f = s.fitness?.current || {};
   const mood7 = lastDays({}, 7, s.today).map((x) => moods[x.date]).filter((v) => v != null);
@@ -1391,7 +1413,8 @@ function openSettings() {
     const v = sec ? (st[sec] || {})[key] : st[key];
     if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? "";
   });
-  ["max_hr", "resting_hr", "lthr_run", "ftp_bike"].forEach((k) => setFromData(k, ((st.athlete || {})[k] ?? null) === null));
+  ["max_hr", "resting_hr", "lthr_run", "ftp_bike", "css_swim"].forEach((k) => setFromData(k, ((st.athlete || {})[k] ?? null) === null));
+  renderPush().catch((e) => console.warn("push status", e));
   $("#set-days").innerHTML = `<span></span>${WEEKDAYS.map((d) => `<b title="${d}">${d.slice(0, 2)}</b>`).join("")}` +
     SET_DAYS.map(([k, label]) => `<span>${label}</span>${WEEKDAYS.map((d) =>
       `<label class="sd-c" title="${label} on ${d}"><input type="checkbox" data-k="${k}" value="${d}" ${(av[k] || []).includes(d) ? "checked" : ""} /><i></i></label>`).join("")}`).join("");
@@ -1689,14 +1712,14 @@ const PUSH = {};
 const pushKey = (w) => `${w.date}|${w.sport}|${w.title}`;
 
 function gBtn(w) {
-  if (!w || !GARMIN_SPORTS.includes(w.sport)) return "";
+  if (!w || !(GARMIN_SPORTS.includes(w.sport) || w.sport === "brick")) return "";
   const key = pushKey(w);
   PUSH[key] = w;
   const g = (session.data?.garmin_push || {})[key];
   const job = loadJob();
   const sending = job?.kind === "garmin" && job.key === key;
   const ok = g && !g.error && g.workout_id;
-  const n = w.second && GARMIN_SPORTS.includes(w.second.sport) ? 2 : 1;
+  const n = w.sport === "brick" || (w.second && GARMIN_SPORTS.includes(w.second.sport)) ? 2 : 1;
   const label = sending ? "⏳ Sending to Garmin…" : ok ? `✓ In Garmin calendar · ${dayLabel(g.date)}` : n > 1 ? "⌚ Send both to Garmin (2 workouts)" : "⌚ Send to Garmin";
   const title = ok ? "Already in your Garmin calendar – click to send the current version again (replaces it)"
     : "Create this workout (sport, steps, HR/pace/power targets) in Garmin Connect and add it to the calendar";
@@ -1824,6 +1847,202 @@ function renderFormChart(s) {
     options: { scales: { x: { ticks }, y: { title: { display: true, text: "CTL / ATL / TSB" } } } },
   });
 }
+
+// ------------------------------------------------------------------ race predictor, race-day form, injury, swim, bricks
+const fmtS = (s) => { if (s == null) return "–"; s = Math.round(Math.abs(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`; };
+const PRED_META = { ahead: ["ahead of goal", "ad-good"], on_track: ["on track", "ad-good"], behind: ["behind goal", "ad-bad"] };
+
+function spark(vals, invert = true) {
+  const v = vals.filter((x) => x != null);
+  if (v.length < 2) return "";
+  const lo = Math.min(...v), hi = Math.max(...v), w = 120, h = 28, span = hi - lo || 1;
+  const pts = v.map((x, i) => `${(i / (v.length - 1) * w).toFixed(1)},${(invert ? (x - lo) / span * (h - 4) + 2 : h - 2 - (x - lo) / span * (h - 4)).toFixed(1)}`).join(" ");
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline points="${pts}" /></svg>`;
+}
+
+function renderPredictor(preds) {
+  const el = $("#predictor-card");
+  el.hidden = !preds?.length;
+  if (el.hidden) return;
+  el.innerHTML = `<h2>Race predictor <i data-term="predictor"></i> <span class="hint">finish time with today's fitness</span> <b data-src="script"></b></h2>
+    <div class="pr-list">${preds.map((p) => {
+      const [lbl, cls] = PRED_META[p.status] || ["no goal set", ""];
+      const tr = (p.trend || []).map((x) => x.s);
+      const delta = tr.length > 1 ? tr.at(-1) - tr[0] : null;
+      return `<div class="pr">
+        <div class="pr-h"><b>${esc(p.event)}</b><span class="muted small">${esc(p.kind)} · ${p.days_out} d</span>${p.status ? `<span class="sx ${cls}">${lbl}</span>` : ""}</div>
+        <div class="pr-t"><span class="pr-big">${esc(p.predicted)}</span>${p.goal ? `<span class="muted">goal ${esc(p.goal)} · <b class="${p.diff_s > 0 ? "neg" : "pos"}">${p.diff_s > 0 ? "+" : "−"}${fmtS(p.diff_s)}</b> (${p.diff_pct > 0 ? "+" : ""}${p.diff_pct} %)</span>` : ""}</div>
+        ${p.pace_per_km ? `<div class="small">Pace ${esc(p.pace_per_km)} /km${p.goal_pace_per_km ? ` · goal pace ${esc(p.goal_pace_per_km)} /km` : ""}</div>` : ""}
+        ${(p.splits || []).length ? `<div class="pr-splits">${p.splits.map((x) => `<span><i>${esc(x.leg)}</i> ${esc(x.time)}</span>`).join("")}</div>` : ""}
+        ${tr.length > 1 ? `<div class="pr-trend">${spark(tr)}<span class="small ${delta < 0 ? "pos" : delta > 0 ? "neg" : ""}">${delta < 0 ? "▲ faster" : delta > 0 ? "▼ slower" : "="} ${fmtS(delta)} since ${dateLabel(p.trend[0].date)}</span></div>` : ""}
+        <details class="pr-more"><summary class="small">How it's calculated</summary><ul class="small">${(p.sources || []).map((x) => `<li>${esc(x.source)}: ${esc(x.time)}</li>`).join("")}${(p.notes || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>
+      </div>`;
+    }).join("")}</div>`;
+  el.querySelectorAll("[data-src]").forEach((x) => { x.outerHTML = src(x.dataset.src); });
+}
+
+const PROJ_META = { on_target: ["fresh on race day", "ad-good"], too_tired: ["too tired on race day", "ad-bad"], too_fresh: ["too fresh – fitness lost", "ad-warn"] };
+
+function renderProjection(p) {
+  const el = $("#projection-card");
+  el.hidden = !p?.days?.length;
+  if (el.hidden) return;
+  const [lbl, cls] = PROJ_META[p.state] || [p.state, ""];
+  el.innerHTML = `<h2>Race-day form <i data-term="pmc"></i> <span class="hint">${esc(p.event)} · projected from ${esc(p.basis)}</span> <b data-src="script"></b></h2>
+    <div class="pj-k"><span class="sx ${cls}">${lbl}</span><span>Form (TSB) <b>${num(p.race_day?.tsb, 0)}</b> <span class="muted">target +${p.target_tsb[0]} to +${p.target_tsb[1]}</span></span>
+      <span>Fitness (CTL) <b>${num(p.race_day?.ctl, 0)}</b> <span class="muted">${p.ctl_change >= 0 ? "+" : ""}${num(p.ctl_change, 0)} from today</span></span></div>
+    <div class="chart"><canvas id="chart-proj"></canvas></div><p class="small">${esc(p.advice || "")}</p>`;
+  el.querySelectorAll("[data-src]").forEach((x) => { x.outerHTML = src(x.dataset.src); });
+}
+
+function renderProjectionChart(s) {
+  const p = s.projection;
+  if (!p?.days?.length || !$("#chart-proj")) return;
+  const hist = (s.fitness?.series || []).slice(-42);
+  const rows = [...hist.map((x) => ({ ...x, real: true })), ...p.days];
+  const n = hist.length;
+  const at = (k, real) => rows.map((x, i) => (real ? (i < n ? x[k] : null) : (i >= n - 1 ? x[k] : null)));
+  chart("chart-proj", {
+    data: {
+      labels: rows.map((x) => dateLabel(x.date)),
+      datasets: [
+        { type: "line", label: "Target form", data: rows.map(() => p.target_tsb[1]), borderColor: "transparent", pointRadius: 0, noLabel: true },
+        { type: "line", label: "Target form low", data: rows.map(() => p.target_tsb[0]), borderColor: "transparent", backgroundColor: "rgba(62,207,122,.12)", fill: "-1", pointRadius: 0, noLabel: true },
+        { type: "line", label: "Fitness (CTL)", data: at("ctl", true), borderColor: COLORS.bike, borderWidth: 2.5, tension: .3 },
+        { type: "line", label: "Fitness projected", data: at("ctl", false), borderColor: COLORS.bike, borderDash: [5, 4], tension: .3 },
+        { type: "line", label: "Form (TSB)", data: at("tsb", true), borderColor: COLORS.amber, tension: .3 },
+        { type: "line", label: "Form projected", data: at("tsb", false), borderColor: COLORS.amber, borderDash: [5, 4], tension: .3 },
+      ],
+    },
+    options: {
+      scales: { x: { ticks }, y: { title: { display: true, text: "CTL / TSB" } } },
+      plugins: { legend: { labels: { filter: (it) => !/^Target/.test(it.text) } }, valueLabels: { off: true } },
+    },
+  });
+}
+
+function renderInjury(inj) {
+  const box = $("#injury"), el = $("#injury-card");
+  const warns = inj?.warnings || [];
+  const high = warns.filter((w) => w.level === "high");
+  box.hidden = !high.length;
+  if (high.length) {
+    box.className = "ill-warn ill-high";
+    box.innerHTML = `<b>🦵 Injury risk: ${high.map((w) => esc(w.title)).join(" · ")}</b> ${src("script", { mini: true })}
+      <ul>${high.map((w) => `<li>${esc(w.detail)} ${esc(w.advice)}</li>`).join("")}</ul>`;
+  }
+  el.hidden = !inj;
+  if (!inj) return;
+  const lv = { low: ["low", "ad-good"], warn: ["raised", "ad-warn"], high: ["high", "ad-bad"] }[inj.level] || [inj.level, ""];
+  el.innerHTML = `<h2>Injury risk <i data-term="injury"></i> <span class="hint">running load &amp; shoes</span> <b data-src="script"></b> <span class="sx ${lv[1]}">${lv[0]}</span></h2>
+    <div class="ij-k"><span>Run 7 d <b>${num(inj.run_km_7d, 0)} km</b></span><span>4-week avg <b>${num(inj.run_km_avg_4w, 0)} km</b></span><span>Longest 7 d <b>${num(inj.longest_run_7d, 1)} km</b></span></div>
+    ${warns.length ? `<ul class="ij-w">${warns.map((w) => `<li class="ij-${w.level}"><b>${esc(w.title)}</b> ${esc(w.detail)}<br><span class="muted">${esc(w.advice)}</span></li>`).join("")}</ul>`
+      : `<p class="small">No warning signs: running distance and load grow steadily.</p>`}
+    ${(inj.shoes || []).length ? `<div class="ph">Shoes</div>${inj.shoes.map((g) => `<div class="ij-shoe" title="${num(g.km, 0)} of about ${num(g.limit_km, 0)} km">
+      <span>${esc(g.name)}</span><span class="ij-bar"><i style="width:${Math.min(100, g.pct)}%" class="${g.pct >= 100 ? "bad" : g.pct >= 75 ? "warn" : ""}"></i></span><b>${num(g.km, 0)} km</b></div>`).join("")}` : ""}`;
+  el.querySelectorAll("[data-src]").forEach((x) => { x.outerHTML = src(x.dataset.src); });
+}
+
+function renderSwim(sw) {
+  const el = $("#swim-card");
+  el.hidden = !sw;
+  if (!sw) return;
+  const tr = sw.trend || {};
+  const t = (k, label, unit, lowerBetter) => {
+    const x = tr[k];
+    if (!x) return "";
+    const d = x.before != null && Math.abs(x.recent - x.before) >= (k === "pace" ? 0.01 : 0.5) ? x.recent - x.before : null;
+    const good = d == null || lowerBetter == null ? "" : (lowerBetter ? d < 0 : d > 0) ? "pos" : d ? "neg" : "";
+    return `<span>${label} <b>${k === "pace" ? fmtS(x.recent * 60) : num(x.recent, 0)}</b>${unit}${d != null ? ` <i class="${good}">${d > 0 ? "+" : "−"}${k === "pace" ? fmtS(d * 60) : num(Math.abs(d), 1)}</i>` : ""}</span>`;
+  };
+  el.innerHTML = `<h2>Swim technique <i data-term="css"></i> <span class="hint">last 28 d vs before</span> <b data-src="script"></b></h2>
+    <div class="ij-k"><span>Critical swim speed (CSS) <b>${esc(sw.css || "–")}</b> /100 m <span class="muted small">${esc(sw.css_source || "")}</span></span>${t("pace", "Pace", " /100 m", true)}${t("swolf", "SWOLF", "", true)}${t("stroke_rate", "Stroke rate", " /min", null)}</div>
+    ${(sw.paces || []).length ? `<table class="sw-p">${sw.paces.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.pace)} /100 m</td></tr>`).join("")}</table>` : ""}
+    <ul class="ins-tips">${(sw.tips || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+    ${(sw.recent || []).length ? `<div class="small muted">Recent: ${sw.recent.slice(0, 4).map((r) => `${dateLabel(r.date)} ${num(r.km, 1)} km @ ${esc(r.pace || "–")}${r.swolf ? ` · SWOLF ${num(r.swolf, 0)}` : ""}${r.stroke_rate ? ` · ${num(r.stroke_rate, 0)}/min` : ""}`).join(" · ")}</div>` : ""}`;
+  el.querySelectorAll("[data-src]").forEach((x) => { x.outerHTML = src(x.dataset.src); });
+}
+
+function renderBricks(b) {
+  const el = $("#brick-card");
+  el.hidden = !b;
+  if (!b) return;
+  el.innerHTML = `<h2>Brick sessions <i data-term="brick"></i> <span class="hint">bike straight into a run</span> <b data-src="script"></b></h2>
+    <div class="ij-k"><span>Last 8 weeks <b>${b.count_8w}</b></span><span>Total <b>${b.count_total}</b></span>${b.fade_pct != null ? `<span>Run off the bike <b class="${b.fade_pct > 8 ? "neg" : "pos"}">${b.fade_pct > 0 ? "+" : ""}${b.fade_pct} %</b> <span class="muted small">pace vs normal runs at the same heart rate</span></span>` : ""}</div>
+    ${(b.recent || []).length ? `<table class="sw-p">${b.recent.map((r) => `<tr><td>${dateLabel(r.date)}</td><td>🚴 ${fmtMin(r.bike_min)} → 🏃 ${fmtMin(r.run_min)} @ ${esc(r.run_pace || "–")} /km</td><td>${r.fade_pct != null ? `${r.fade_pct > 0 ? "+" : ""}${r.fade_pct} %` : ""}</td></tr>`).join("")}</table>` : ""}
+    <ul class="ins-tips">${(b.tips || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  el.querySelectorAll("[data-src]").forEach((x) => { x.outerHTML = src(x.dataset.src); });
+}
+
+// ------------------------------------------------------------------ push notifications (web push, service worker)
+const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+let swReg = null;
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").then((r) => { swReg = r; }).catch((e) => console.warn("service worker", e));
+
+const b64u = (s) => { const b = atob((s + "=".repeat((4 - (s.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+const deviceName = () => (isIos ? "iPhone/iPad" : /Android/.test(navigator.userAgent) ? "Android" : /Mac/.test(navigator.platform) ? "Mac" : /Win/.test(navigator.platform) ? "Windows" : "Browser") + (standalone ? " app" : "");
+
+async function currentSub() {
+  if (!pushSupported()) return null;
+  const reg = swReg || await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+async function renderPush() {
+  const p = (session.data || {}).push || {};
+  const msg = $("#push-msg");
+  $("#push-ios").hidden = !(isIos && !standalone);
+  const sub = await currentSub().catch(() => null);
+  const ok = dispatchOk() && !$("#feel-send").disabled;
+  const supported = pushSupported();
+  $("#push-on").disabled = !ok || !supported;
+  $("#push-on").textContent = sub ? "🔔 Renew on this device" : "🔔 Turn on";
+  $("#push-off").disabled = !ok || !sub;
+  $("#push-test").disabled = !ok || !p.devices;
+  const perm = "Notification" in window ? Notification.permission : "unsupported";
+  msg.textContent = !supported ? (isIos ? "Not available in this browser tab – add the dashboard to your home screen first." : "This browser does not support push messages.")
+    : perm === "denied" ? "Notifications are blocked for this site – allow them in the browser / phone settings."
+    : `${sub ? "On for this device" : "Off on this device"} · ${p.devices || 0} device${p.devices === 1 ? "" : "s"} registered${p.last ? ` · last: ${p.last.message}` : ""}`;
+  $("#push-recent").innerHTML = (p.recent || []).slice(0, 5).map((m) => `<li><b>${esc(m.title)}</b> <span class="muted">${dateLabel(m.date)}</span><br>${esc(m.body)}</li>`).join("");
+}
+
+async function pushRequest(action, extra = {}) {
+  const pushId = Math.random().toString(36).slice(2, 10);
+  $("#settings").close();
+  setBusy(true);
+  progress(2, action === "subscribe" ? "Registering this device for notifications…" : action === "test" ? "Sending a test message…" : "Turning notifications off…", "", "feel");
+  try {
+    const push_enc = JSON.stringify(await encrypt({ action, id: pushId, device: deviceName(), ...extra }, session.password));
+    runJob(await startRun({ push_enc, no_ai: "true" }, { kind: "push", pushId, label: "Updating notifications…" }));
+  } catch (ex) { feelError(ex, { kind: "push" }); }
+}
+
+$("#push-on").addEventListener("click", async () => {
+  const msg = $("#push-msg");
+  try {
+    if ((await Notification.requestPermission()) !== "granted") { msg.textContent = "Permission not given – notifications stay off."; return; }
+    const res = await fetch("push-key.json", { cache: "no-store" });
+    const key = res.ok ? (await res.json()).key : null;
+    if (!key) { msg.textContent = "Push is not set up on the server yet (VAPID_PRIVATE_KEY secret, see README)."; return; }
+    const reg = swReg || await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    const same = sub && sub.options?.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") === key;
+    if (sub && !same) { await sub.unsubscribe(); sub = null; }
+    sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(key) });
+    await pushRequest("subscribe", { sub: sub.toJSON() });
+  } catch (ex) { msg.textContent = `Could not turn on notifications: ${ex.message || ex}`; }
+});
+$("#push-test").addEventListener("click", () => pushRequest("test"));
+$("#push-off").addEventListener("click", async () => {
+  const sub = await currentSub().catch(() => null);
+  if (!sub) return;
+  const endpoint = sub.endpoint;
+  await sub.unsubscribe().catch(() => {});
+  await pushRequest("unsubscribe", { endpoint });
+});
 
 // ------------------------------------------------------------------ illness check
 function renderIllness(ill) {

@@ -19,6 +19,7 @@ DAY_LISTS = ("rest_days", "long_run_days", "long_ride_days", "swim_days", "gym_d
 LEGACY_DAY = {"rest_day": "rest_days", "long_run_day": "long_run_days", "long_ride_day": "long_ride_days"}
 ATHLETE_NUM = {"birth_year": (1920, 2020, int), "max_hr": (120, 230, int), "resting_hr": (25, 110, int),
                "lthr_run": (100, 220, int), "ftp_bike": (50, 600, int), "weight_kg": (30, 250, float)}
+CSS_TEST_TIMES = ("css_test_400", "css_test_200")  # all-out 400 m / 200 m times of the critical swim speed test
 AVAIL_NUM = {"weekly_hours": (0, 40, float), "strength_sessions_per_week": (0, 7, int)}
 AVAIL_BOOL = ("pool_access", "gym_access", "bike_indoor")
 SPORTS = ("run", "bike", "swim", "triathlon")
@@ -77,8 +78,14 @@ def sanitize(raw: Any) -> dict[str, Any]:
             ath["name"] = _text(a.get("name"), 60)
         if "sex" in a:
             ath["sex"] = a.get("sex") if a.get("sex") in ("male", "female") else None
-        if "css_swim" in a:
-            ath["css_swim"] = _time(a.get("css_swim"))
+        for k in ("css_swim", *CSS_TEST_TIMES):
+            if k in a:
+                ath[k] = _time(a.get(k))
+        if "css_test_date" in a:
+            try:
+                ath["css_test_date"] = date.fromisoformat(str(a.get("css_test_date") or "")).isoformat()
+            except ValueError:
+                ath["css_test_date"] = None
         out["athlete"] = ath
     if isinstance(raw.get("availability"), dict):
         v = raw["availability"]
@@ -141,7 +148,7 @@ def editable(config: dict[str, Any]) -> dict[str, Any]:
     """The effective values the dashboard settings form is pre-filled with."""
     athlete = config.get("athlete") or {}
     return {
-        "athlete": {k: athlete.get(k) for k in ("name", "sex", "css_swim", *ATHLETE_NUM)},
+        "athlete": {k: athlete.get(k) for k in ("name", "sex", "css_swim", *CSS_TEST_TIMES, "css_test_date", *ATHLETE_NUM)},
         "availability": normalize_availability(config.get("availability")),
         "goals": config.get("goals"),
         "notes": config.get("notes"),

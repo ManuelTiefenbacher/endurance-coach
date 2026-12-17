@@ -35,6 +35,10 @@ on:
         description: "Sealed account request: password of a self-service account + action (set by the dashboard, leave empty)"
         required: false
         default: ""
+      push_enc:
+        description: "Encrypted push notification request (set by the dashboard, leave empty)"
+        required: false
+        default: ""
       request:
         description: "Request id, so the dashboard follows its own run (set by the dashboard, leave empty)"
         required: false
@@ -107,6 +111,10 @@ jobs:
           # Opens the dashboard's sealed requests (self-service accounts need no per-user secrets).
           SESSION_PRIVATE_KEY: ${{ secrets.SESSION_PRIVATE_KEY }}
           SESSION_ENC: ${{ inputs.session_enc }}
+          PUSH_ENC: ${{ inputs.push_enc }}
+          # Web push (phone notifications): private VAPID key, create with `python -m coach.notify --new-key`.
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          NIGHTLY: ${{ github.event.schedule == '0 0 * * *' }}
           SCHEDULED: ${{ github.event.schedule == '7 * * * *' }}
           USER_ID: ${{ inputs.user }}
           NOTE: ${{ inputs.note }}
@@ -124,6 +132,8 @@ jobs:
           [ -n "$SETTINGS_ENC" ] && args+=(--settings-enc "$SETTINGS_ENC")
           [ -n "$GARMIN_ENC" ] && args+=(--garmin-enc "$GARMIN_ENC")
           [ -n "$SESSION_ENC" ] && args+=(--session-enc "$SESSION_ENC")
+          [ -n "$PUSH_ENC" ] && args+=(--push-enc "$PUSH_ENC")
+          [ "$NIGHTLY" = "true" ] && args+=(--nightly)
           [ -n "$DAYS" ] && args+=(--days "$DAYS")
           [ "$NO_AI" = "true" ] && args+=(--no-ai)
           [ "$SCHEDULED" = "true" ] && args+=(--scheduled)

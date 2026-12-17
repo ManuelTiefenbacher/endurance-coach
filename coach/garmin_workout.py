@@ -436,6 +436,28 @@ def split_combined(w: dict[str, Any] | None) -> dict[str, Any] | None:
                        "structure": text2 or second_title}}
 
 
+_BRICK_CUT = re.compile(r"(?:^|\n|[.;]\s*|,\s+|\bthen\b\s*|→\s*|->\s*|\bT2\b[:\s]*|followed by\s*|straight into\s*|directly into\s*)"
+                        r"(?=[^.;\n,]{0,40}?\b(?:run\b|running|jog))", re.I)
+
+
+def split_brick(w: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A brick (bike straight into a run) becomes a bike workout with the run as `second` - two Garmin workouts."""
+    if not isinstance(w, dict) or w.get("sport") != "brick":
+        return w
+    title, text = str(w.get("title") or "Brick"), str(w.get("structure") or "")
+    cut = _BRICK_CUT.search(text)
+    bike_text, run_text = (text[:cut.start()], text[cut.end():]) if cut and cut.start() > 0 else (text, "")
+    run_text = re.sub(r"^(?:then|after(?:wards)?|followed by|straight into|directly into|T2)\s*[:,]?\s*", "",
+                      run_text.strip(" ,;\n"), flags=re.I)
+    total = int(w.get("duration_min") or 0)
+    m = re.search(rf"{_N}\s*(?:min|')", run_text[:80])
+    run_min = round(_num(m.group(1))) if m and _num(m.group(1)) < total else min(30, max(10, round(total * 0.25)))
+    return {**w, "sport": "bike", "title": f"{title} · bike", "duration_min": max(total - run_min, 10),
+            "structure": bike_text.strip(" ,;\n") or text,
+            "second": {"sport": "run", "title": f"{title} · run off the bike", "duration_min": run_min,
+                       "intensity": w.get("intensity") or "moderate", "structure": run_text or f"{run_min} min run off the bike"}}
+
+
 def split_advice(advice: dict[str, Any] | None) -> dict[str, Any] | None:
     """Apply split_combined to every workout of a coach / chat result (in place)."""
     if not isinstance(advice, dict):
@@ -451,7 +473,7 @@ def split_advice(advice: dict[str, Any] | None) -> dict[str, Any] | None:
 
 def sessions(w: dict[str, Any]) -> list[dict[str, Any]]:
     """One single-sport workout per planned session of the day."""
-    w = split_combined(w)
+    w = split_combined(split_brick(w))
     main = {k: v for k, v in w.items() if k != "second"}
     second = w.get("second")
     if not second or second.get("sport") not in SPORTS:

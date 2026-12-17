@@ -1,0 +1,415 @@
+"""Race predictor, race-day form projection, injury risk, swim and brick analysis. Pure functions - no I/O."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from statistics import mean, median
+from typing import Any
+
+from .metrics import ATL_DAYS, CTL_DAYS, fmt_hms, parse_hms, week_start
+
+RIEGEL = 1.06
+RUN_KM = {"5k": 5.0, "10k": 10.0, "half": 21.0975, "marathon": 42.195}
+THRESHOLD_FACTOR = {"5k": 0.93, "10k": 0.97, "half": 1.03, "marathon": 1.075}  # race pace / threshold pace
+TRI_703 = {"swim_km": 1.9, "bike_km": 90.0, "run": "half", "transitions_s": 300, "bike_ftp": 0.76}
+RACE_TSB = (5, 25)  # race-morning form (TSB) target
+TAPER_INTENSITY = 1.15  # a taper keeps the intensity: load per hour rises while the hours drop
+SHOE_WARN, SHOE_LIMIT = 0.75, 800  # warn at 75 % of the shoe's life (600 of 800 km)
+
+
+def _week_key(d: date) -> str:
+    y, w, _ = d.isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+def _start(a: dict[str, Any]) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(a.get("start") or "").replace(" ", "T")[:19])
+    except ValueError:
+        return None
+
+
+def _since(acts: list[dict], sport: str, since: date, until: date | None = None) -> list[dict]:
+    lo, hi = since.isoformat(), (until or date.max).isoformat()
+    return [a for a in acts if a.get("sport") == sport and lo <= (a.get("date") or "") < hi]
+
+
+def _mmss(sec: float | None) -> str | None:
+    return fmt_hms(sec) if sec else None
+
+
+# ---------------------------------------------------------------- race predictor
+
+def race_kind(ev: dict[str, Any]) -> str | None:
+    dist = str(ev.get("distance") or "").lower().replace(" ", "")
+    if ev.get("sport") in ("tri", "triathlon") or dist in ("70.3", "half-ironman", "halfironman"):
+        return "70.3" if dist in ("70.3", "half-ironman", "halfironman", "") else None
+    if ev.get("sport") not in ("run", None):
+        return None
+    if "half" in dist or dist.startswith("21"):
+        return "half"
+    if "marathon" in dist or dist.startswith("42"):
+        return "marathon"
+    if dist.startswith("10"):
+        return "10k"
+    if dist.startswith("5"):
+        return "5k"
+    return None
+
+
+def run_estimates(acts: list[dict], zones: dict[str, Any], preds: dict[str, Any], today: date, kind: str) -> list[dict[str, Any]]:
+    """Independent estimates of today's race time over a run distance (Riegel, threshold pace, Garmin)."""
+    km, out = RUN_KM[kind], []
+    lthr = (zones.get("run") or {}).get("lthr")
+    runs = [a for a in _since(acts, "run", today - timedelta(days=90))
+            if (a.get("distance_km") or 0) >= 5 and a.get("duration_min")]
+    hard = [a for a in runs if lthr and (a.get("avg_hr") or 0) >= 0.88 * lthr] or runs
+    if hard:
+        best = min(hard, key=lambda a: a["duration_min"] * 60 * (km / a["distance_km"]) ** RIEGEL)
+        out.append({"source": f"best hard run ({best['distance_km']:.1f} km on {best['date']}, Riegel formula)",
+                    "s": best["duration_min"] * 60 * (km / best["distance_km"]) ** RIEGEL})
+    tp = parse_hms((zones.get("run") or {}).get("threshold_pace"))
+    if tp:
+        out.append({"source": f"threshold pace {fmt_hms(tp)}/km", "s": tp * THRESHOLD_FACTOR[kind] * km})
+    if preds.get(f"{kind}_s"):
+        out.append({"source": "Garmin race prediction", "s": float(preds[f"{kind}_s"])})
+    return out
+
+
+def _marathon_corrections(acts: list[dict], today: date) -> tuple[float, list[str]]:
+    runs = _since(acts, "run", today - timedelta(days=42))
+    longest = max((a.get("distance_km") or 0 for a in runs), default=0)
+    weekly = sum(a.get("distance_km") or 0 for a in _since(acts, "run", today - timedelta(days=28))) / 4
+    factor, notes = 1.0, []
+    if longest < 28:
+        factor += 0.03
+        notes.append(f"+3 %: longest run in 6 weeks is {longest:.0f} km (under 28 km)")
+    elif longest < 32:
+        factor += 0.015
+        notes.append(f"+1.5 %: longest run in 6 weeks is {longest:.0f} km (under 32 km)")
+    if weekly < 40:
+        factor += 0.03
+        notes.append(f"+3 %: {weekly:.0f} km running per week (under 40 km)")
+    elif weekly < 55:
+        factor += 0.015
+        notes.append(f"+1.5 %: {weekly:.0f} km running per week (under 55 km)")
+    return factor, notes
+
+
+def bike_speed(power: float, mass_kg: float, cda: float = 0.30, crr: float = 0.004, rho: float = 1.2, eff: float = 0.97) -> float:
+    """Steady speed in m/s on a flat road (air drag + rolling resistance), Newton's method."""
+    p, v = power * eff, 10.0
+    for _ in range(40):
+        f = 0.5 * rho * cda * v ** 3 + crr * mass_kg * 9.81 * v - p
+        v -= f / (1.5 * rho * cda * v ** 2 + crr * mass_kg * 9.81)
+    return max(v, 1.0)
+
+
+def _tri_prediction(acts, zones, preds, today, swim, brick, weight) -> dict[str, Any]:
+    notes = []
+    css = (swim or {}).get("css_s")
+    if css:
+        swim_s = css * 1.05 * TRI_703["swim_km"] * 10
+        notes.append(f"Swim: 1.9 km at critical swim speed (CSS) + 5 % ({fmt_hms(css)}/100 m)")
+    else:
+        swim_s = 130 * TRI_703["swim_km"] * 10
+        notes.append("Swim: no swim data - assumed 2:10/100 m (do a CSS test)")
+    ftp = (zones.get("bike") or {}).get("ftp")
+    rides = [a for a in _since(acts, "bike", today - timedelta(days=90)) if (a.get("duration_min") or 0) >= 60 and a.get("pace")]
+    if ftp:
+        power = ftp * TRI_703["bike_ftp"]
+        v = bike_speed(power, (weight or 75) + 9)
+        notes.append(f"Bike: {power:.0f} W (76 % of FTP {ftp} W), flat course, aero position → {v * 3.6:.1f} km/h")
+    elif rides:
+        v = median(a["pace"] for a in rides) * 1.03 / 3.6
+        notes.append(f"Bike: your typical ride speed + 3 % → {v * 3.6:.1f} km/h (no FTP)")
+    else:
+        v = 30 / 3.6
+        notes.append("Bike: no ride data - assumed 30 km/h")
+    bike_s = TRI_703["bike_km"] * 1000 / v
+    half = run_estimates(acts, zones, preds, today, "half")
+    half_s = median(e["s"] for e in half) if half else 2 * 3600
+    fade = (brick or {}).get("fade_pct")
+    factor = 1 + min(0.15, max(0.05, ((fade or 4) + 3) / 100))
+    run_s = half_s * factor
+    notes.append(f"Run: half marathon {fmt_hms(half_s)} + {round((factor - 1) * 100)} % off the bike"
+                 + (f" (your brick runs fade {fade:+.0f} %)" if fade is not None else ""))
+    total = swim_s + bike_s + run_s + TRI_703["transitions_s"]
+    return {"s": total, "notes": notes,
+            "splits": [{"leg": "Swim 1.9 km", "time": fmt_hms(swim_s)}, {"leg": "Bike 90 km", "time": fmt_hms(bike_s)},
+                       {"leg": "Run 21.1 km", "time": fmt_hms(run_s)}, {"leg": "Transitions", "time": fmt_hms(TRI_703["transitions_s"])}]}
+
+
+def race_predictor(events: list[dict], acts: list[dict], zones: dict[str, Any], preds: dict[str, Any], today: date,
+                   swim: dict | None = None, brick: dict | None = None, weight: float | None = None,
+                   history: dict[str, dict] | None = None) -> list[dict[str, Any]]:
+    """Predicted finish time with today's fitness for every upcoming event, compared with the goal."""
+    out = []
+    for ev in events:
+        kind = race_kind(ev)
+        if ev.get("days_out", -1) < 0 or not kind:
+            continue
+        if kind == "70.3":
+            tri = _tri_prediction(acts, zones, preds, today, swim, brick, weight)
+            pred_s, notes, splits, sources = tri["s"], tri["notes"], tri["splits"], []
+        else:
+            sources = run_estimates(acts, zones, preds, today, kind)
+            if not sources:
+                continue
+            pred_s, notes, splits = median(e["s"] for e in sources), [], []
+            if kind == "marathon":
+                factor, notes = _marathon_corrections(acts, today)
+                pred_s *= factor
+        goal_s = parse_hms(ev.get("goal_time"))
+        diff_pct = round((pred_s / goal_s - 1) * 100, 1) if goal_s else None
+        status = None if diff_pct is None else "ahead" if diff_pct <= -2 else "on_track" if diff_pct <= 2 else "behind"
+        trend = [{"date": d, "s": v[ev["name"]]} for d, v in sorted((history or {}).items()) if ev["name"] in (v or {})][-60:]
+        out.append({
+            "event": ev["name"], "date": ev["date"], "kind": kind, "days_out": ev["days_out"],
+            "predicted_s": round(pred_s), "predicted": fmt_hms(pred_s),
+            "goal": ev.get("goal_time"), "goal_s": goal_s, "diff_s": round(pred_s - goal_s) if goal_s else None,
+            "diff_pct": diff_pct, "status": status,
+            "pace_per_km": fmt_hms(pred_s / RUN_KM[kind]) if kind in RUN_KM else None,
+            "goal_pace_per_km": fmt_hms(goal_s / RUN_KM[kind]) if goal_s and kind in RUN_KM else None,
+            "sources": [{"source": e["source"], "time": fmt_hms(e["s"])} for e in sources],
+            "notes": notes, "splits": splits, "trend": trend,
+        })
+    return out
+
+
+def record_predictions(store: dict[str, Any], predictions: list[dict[str, Any]], today: date, keep_days: int = 400) -> None:
+    hist = store.setdefault("predictor_history", {})
+    if predictions:
+        hist[today.isoformat()] = {p["event"]: p["predicted_s"] for p in predictions}
+    cutoff = (today - timedelta(days=keep_days)).isoformat()
+    for d in [d for d in hist if d < cutoff]:
+        del hist[d]
+
+
+# ---------------------------------------------------------------- race-day form projection
+
+def race_projection(series: list[dict], acts: list[dict], season: dict | None, focus: dict | None, today: date) -> dict | None:
+    """Fitness / fatigue / form until the focus event if you train to the season plan's weekly hours (then taper)."""
+    if not focus or not series or not 0 < focus.get("days_out", 0) <= 400:
+        return None
+    ev_date = date.fromisoformat(focus["date"])
+    last28 = series[-28:]
+    avg_load = mean(x["load"] for x in last28)
+    hours = sum(a.get("duration_min") or 0 for a in acts if (a.get("date") or "") > (today - timedelta(days=28)).isoformat()) / 60
+    per_hour = sum(x["load"] for x in last28) / hours if hours >= 2 else None
+    targets = {w["week"]: w["target_h"] * (TAPER_INTENSITY if w.get("phase") in ("taper", "race") else 1)
+               for w in (season or {}).get("weeks") or []}
+    taper_days = 21 if focus.get("sport") == "run" else 14
+    ctl, atl = series[-1]["ctl"], series[-1]["atl"]
+    days, d = [], today + timedelta(days=1)
+    while d <= ev_date:
+        tsb = ctl - atl
+        days.append({"date": d.isoformat(), "ctl": round(ctl, 1), "atl": round(atl, 1), "tsb": round(tsb, 1)})
+        wk = week_start(d).isoformat()
+        to_go = (ev_date - d).days
+        load = targets[wk] * per_hour / 7 if per_hour and wk in targets else avg_load * (0.6 if to_go <= taper_days else 1)
+        ctl += (load - ctl) / CTL_DAYS
+        atl += (load - atl) / ATL_DAYS
+        d += timedelta(days=1)
+    race = days[-1]
+    lo, hi = RACE_TSB
+    state = "too_tired" if race["tsb"] < lo else "too_fresh" if race["tsb"] > hi + 5 else "on_target"
+    advice = {"too_tired": "Projected race-morning form is below the target: taper longer or cut the last 2 weeks harder.",
+              "too_fresh": "Projected form is very high: the taper may be too long - you would lose some fitness.",
+              "on_target": "Training to the season plan lands you fresh and fit on race day."}[state]
+    return {"event": focus["name"], "date": focus["date"], "basis": "season plan hours" if per_hour and targets else "current load",
+            "days": days, "race_day": race, "target_tsb": list(RACE_TSB), "state": state, "advice": advice,
+            "ctl_now": series[-1]["ctl"], "ctl_change": round(race["ctl"] - series[-1]["ctl"], 1)}
+
+
+# ---------------------------------------------------------------- injury risk
+
+def injury_risk(acts: list[dict], form: dict | None, gear: list[dict] | None, today: date) -> dict[str, Any]:
+    """Warnings for load spikes, mileage jumps, lopsided long runs and worn shoes. Each warning has a stable key."""
+    wk_key, warnings = _week_key(today), []
+    week = _since(acts, "run", today - timedelta(days=6), today + timedelta(days=1))
+    prior = _since(acts, "run", today - timedelta(days=34), today - timedelta(days=6))
+    km7 = round(sum(a.get("distance_km") or 0 for a in week), 1)
+    avg4 = round(sum(a.get("distance_km") or 0 for a in prior) / 4, 1)
+    long7 = max((a.get("distance_km") or 0 for a in week), default=0)
+    long_prior = max((a.get("distance_km") or 0 for a in prior), default=0)
+
+    def add(key, level, title, detail, advice):
+        warnings.append({"key": f"{key}-{level}", "level": level, "title": title, "detail": detail, "advice": advice})
+
+    if avg4 >= 5 and km7 > avg4 * 1.3 and km7 - avg4 >= 8:
+        ratio = km7 / avg4
+        add(f"mileage-{wk_key}", "high" if ratio > 1.5 else "warn", "Running distance jumped",
+            f"{km7:.0f} km in 7 days vs {avg4:.0f} km per week before (+{(ratio - 1) * 100:.0f} %).",
+            "Keep weekly increases around 10 %: make the next runs easy and short, or swap one for a ride.")
+    acwr = (form or {}).get("acwr")
+    if acwr and acwr > 1.3:
+        add(f"acwr-{wk_key}", "high" if acwr > 1.5 else "warn", "Training load spike",
+            f"Load ratio (ATL/CTL) {acwr:.2f} - above 1.3 the injury risk rises clearly{', above 1.5 sharply' if acwr > 1.5 else ''}.",
+            "Plan 2-3 easy days or a rest day before the next hard session.")
+    if km7 >= 20 and long7 >= 15 and long7 / km7 > 0.4:
+        add(f"longshare-{wk_key}", "warn", "Long run is a big part of the week",
+            f"Longest run {long7:.0f} km = {long7 / km7 * 100:.0f} % of {km7:.0f} km this week.",
+            "Spread the distance: add easy kilometres on other days instead of growing only the long run.")
+    if long7 >= 14 and long_prior and long7 > long_prior * 1.2 and long7 - long_prior >= 3:
+        add(f"longjump-{wk_key}", "warn", "Long run grew quickly",
+            f"{long7:.0f} km vs {long_prior:.0f} km longest in the 4 weeks before.",
+            "Grow the long run by about 2 km per week and keep it easy.")
+    shoes = []
+    for g in gear or []:
+        if g.get("kind") != "shoes" or g.get("retired"):
+            continue
+        limit = g.get("max_km") or SHOE_LIMIT
+        km = g.get("km") or 0
+        pct = round(km / limit * 100)
+        shoes.append({**g, "limit_km": limit, "pct": pct})
+        if km >= limit:
+            add(f"shoe-{g.get('id')}", "high", f"Replace your shoes: {g.get('name')}",
+                f"{km:.0f} km - past the {limit:.0f} km lifetime; worn cushioning raises the strain on joints and tendons.",
+                "Retire them for running (walking is fine) and break in a new pair on easy runs.")
+        elif km >= limit * SHOE_WARN:
+            add(f"shoe-{g.get('id')}", "warn", f"Shoes getting worn: {g.get('name')}",
+                f"{km:.0f} of about {limit:.0f} km.", "Buy the next pair now and alternate them for a few weeks.")
+    level = "high" if any(w["level"] == "high" for w in warnings) else "warn" if warnings else "low"
+    return {"level": level, "warnings": warnings, "run_km_7d": km7, "run_km_avg_4w": avg4,
+            "longest_run_7d": round(long7, 1), "shoes": shoes}
+
+
+# ---------------------------------------------------------------- swim
+
+def css_from_test(t400: str | None, t200: str | None) -> float | None:
+    """Critical swim speed (CSS) in seconds per 100 m from a 400 m and a 200 m all-out time."""
+    a, b = parse_hms(t400), parse_hms(t200)
+    return (a - b) / 2 if a and b and a > b * 1.5 else None
+
+
+def swim_analysis(acts: list[dict], athlete: dict[str, Any], today: date, has_tri: bool = False) -> dict[str, Any] | None:
+    swims = [a for a in _since(acts, "swim", today - timedelta(days=120)) if a.get("pace")]
+    css, src, test_date = None, None, athlete.get("css_test_date")
+    if (t := css_from_test(athlete.get("css_test_400"), athlete.get("css_test_200"))):
+        css, src = t, f"your CSS test{f' ({test_date})' if test_date else ''}: (400 m - 200 m time) / 2"
+    elif parse_hms(athlete.get("css_swim")):
+        css, src = parse_hms(athlete["css_swim"]), "your settings"
+    else:
+        est = css_estimate(swims)
+        if est:
+            css, src = est, "estimate: 97 % of your best swim pace ≥ 800 m (last 120 days)"
+    if not swims and not css and not has_tri:
+        return None
+
+    def trend(key: str, lower_better: bool | None) -> dict[str, Any] | None:
+        rec = [a[key] for a in _since(swims, "swim", today - timedelta(days=28)) if a.get(key)]
+        old = [a[key] for a in _since(swims, "swim", today - timedelta(days=84), today - timedelta(days=28)) if a.get(key)]
+        if not rec:
+            return None
+        r, o = mean(rec), mean(old) if old else None
+        better = None if o is None or lower_better is None or abs(r - o) < 0.01 * o else (r < o) == lower_better
+        return {"recent": round(r, 2), "before": round(o, 2) if o else None, "n": len(rec), "better": better}
+
+    t = {"pace": trend("pace", True), "swolf": trend("swolf", True), "stroke_rate": trend("stroke_rate", None)}
+    tips = []
+    sr = (t["stroke_rate"] or {}).get("recent")
+    if sr and sr < 24:
+        tips.append(f"Stroke rate {sr:.0f}/min is low (long glide). Fine in the pool, but in open water and a wetsuit "
+                    "a quicker turnover (about 28-32/min) holds speed better - try short sets with a tempo beeper.")
+    elif sr and sr > 38:
+        tips.append(f"Stroke rate {sr:.0f}/min is high with short strokes: work on the catch and a full push-back "
+                    "(distance per stroke), e.g. catch-up and fist drills.")
+    if (t["swolf"] or {}).get("better") is False:
+        tips.append("SWOLF (time + strokes per length) got worse: technique fades - add drills and keep sets shorter but sharper.")
+    elif (t["swolf"] or {}).get("better"):
+        tips.append("SWOLF improved - your efficiency in the water is getting better.")
+    test_due = not test_date or (today - date.fromisoformat(str(test_date))).days > 56
+    if test_due and (swims or has_tri):
+        tips.append("Do a CSS test: warm up, swim 400 m all out, rest 5-10 min easy, then 200 m all out; enter both "
+                    "times in ⚙ Settings → Athlete. Repeat every 6-8 weeks.")
+    paces = [{"name": n, "pace": f"{fmt_hms(css + lo)}–{fmt_hms(css + hi)}"} for n, lo, hi in
+             (("Easy / technique", 10, 15), ("Endurance (70.3 race pace)", 4, 8), ("Threshold (CSS)", -2, 2), ("Speed", -8, -4))] if css else []
+    recent = [{"date": a["date"], "km": a.get("distance_km"), "pace": _mmss((a.get("pace") or 0) * 60),
+               "swolf": a.get("swolf"), "stroke_rate": a.get("stroke_rate")} for a in swims[-6:]][::-1]
+    return {"css_s": round(css, 1) if css else None, "css": _mmss(css), "css_source": src, "test_date": test_date,
+            "test_due": test_due, "sessions_28d": len(_since(swims, "swim", today - timedelta(days=28))),
+            "trend": t, "tips": tips, "paces": paces, "recent": recent}
+
+
+def css_estimate(swims: list[dict]) -> float | None:
+    long = [a["pace"] for a in swims if (a.get("distance_km") or 0) >= 0.8 and a.get("pace")]
+    return min(long) * 60 * 0.97 if long else None
+
+
+# ---------------------------------------------------------------- bricks
+
+def bricks(acts: list[dict], today: date, events: list[dict] | None = None) -> dict[str, Any] | None:
+    """Bike sessions followed by a run within 30 min, and how much the run pace fades off the bike."""
+    acts = sorted((a for a in acts if _start(a)), key=_start)
+    found, used = [], set()
+    for i, b in enumerate(acts):
+        if b.get("sport") != "bike" or not b.get("duration_min"):
+            continue
+        end = _start(b) + timedelta(minutes=b["duration_min"])
+        for r in acts[i + 1:i + 4]:
+            gap = (_start(r) - end).total_seconds() / 60
+            if gap > 30:
+                break
+            if r.get("sport") == "run" and gap >= -5:
+                found.append((b, r, max(0, round(gap))))
+                used.add(r.get("id"))
+                break
+    tri = [e for e in events or [] if e.get("sport") == "tri" and e.get("days_out", -1) >= 0]
+    if not found and not tri:
+        return None
+    normal = [a for a in _since(acts, "run", today - timedelta(days=120)) if a.get("id") not in used
+              and (a.get("distance_km") or 0) >= 3 and a.get("pace") and a.get("avg_hr")]
+    recent = []
+    for b, r, gap in found[::-1][:6]:
+        ref = [a["pace"] for a in normal if r.get("avg_hr") and abs(a["avg_hr"] - r["avg_hr"]) <= 6]
+        ref_pace = median(ref) if len(ref) >= 2 else None
+        fade = round((r["pace"] / ref_pace - 1) * 100, 1) if ref_pace and r.get("pace") else None
+        recent.append({"date": b["date"], "bike_min": b.get("duration_min"), "bike_km": b.get("distance_km"),
+                       "run_min": r.get("duration_min"), "run_km": r.get("distance_km"), "gap_min": gap,
+                       "run_pace": _mmss((r.get("pace") or 0) * 60), "ref_pace": _mmss(ref_pace * 60 if ref_pace else None),
+                       "run_hr": r.get("avg_hr"), "fade_pct": fade})
+    fades = [x["fade_pct"] for x in recent if x["fade_pct"] is not None]
+    fade = round(median(fades), 1) if fades else None
+    count_8w = sum(1 for b, _, _ in found if b["date"] >= (today - timedelta(days=56)).isoformat())
+    tips = []
+    build = [e for e in tri if e.get("phase") in ("build", "race-specific / peak")]
+    if build and count_8w < 4:
+        tips.append(f"{build[0]['name']} is in the {build[0]['phase']} phase: do a brick every 1-2 weeks, e.g. "
+                    "60-90 min ride with the last 20 min at race power, straight into a 15-25 min run at race pace.")
+    elif tri and not found:
+        tips.append("No brick sessions yet. Start in the build phase with short runs (10-15 min easy) straight after a ride.")
+    if fade is not None and fade > 8:
+        tips.append(f"Your pace off the bike is {fade:.0f} % slower than at the same heart rate in normal runs: practise "
+                    "brick runs, start with a quick cadence (short steps), ease off in the last 10 min of the ride and fuel on the bike.")
+    elif fade is not None and fade <= 4:
+        tips.append(f"Strong runs off the bike: only {fade:+.0f} % slower than your normal runs at the same heart rate.")
+    return {"count_8w": count_8w, "count_total": len(found), "fade_pct": fade, "recent": recent, "tips": tips}
+
+
+# ---------------------------------------------------------------- all together
+
+def latest_weight(daily: dict[str, dict], athlete: dict[str, Any]) -> float | None:
+    if athlete.get("weight_kg"):
+        return float(athlete["weight_kg"])
+    return next((daily[d]["weight_kg"] for d in sorted(daily, reverse=True) if daily[d].get("weight_kg")), None)
+
+
+def analyse(store: dict[str, Any], summary: dict[str, Any], config: dict[str, Any], today: date) -> dict[str, Any]:
+    """Adds `predictor`, `projection`, `injury`, `swim` and `bricks` to the summary."""
+    acts = sorted((store.get("activities") or {}).values(), key=lambda a: a.get("start", ""))
+    athlete = config.get("athlete") or {}
+    events = summary.get("events") or []
+    has_tri = any(e.get("sport") == "tri" and e.get("days_out", -1) >= 0 for e in events)
+    swim = swim_analysis(acts, athlete, today, has_tri)
+    brick = bricks(acts, today, events)
+    out = {
+        "swim": swim,
+        "bricks": brick,
+        "predictor": race_predictor(events, acts, summary.get("zones") or {}, store.get("race_predictions") or {}, today,
+                                    swim, brick, latest_weight(store.get("daily") or {}, athlete), store.get("predictor_history")),
+        "projection": race_projection(summary["fitness"]["series"], acts, summary.get("season"), summary.get("focus_event"), today),
+        "injury": injury_risk(acts, summary.get("form"), store.get("gear"), today),
+    }
+    summary.update(out)
+    return out

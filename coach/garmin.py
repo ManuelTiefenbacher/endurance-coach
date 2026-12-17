@@ -413,3 +413,37 @@ def sync(client, store: dict[str, Any], days: int, today: date, pause: float = 0
         client.get_race_predictions, (today - timedelta(days=PREDICTION_HISTORY_DAYS)).isoformat(), today.isoformat(), "daily"))
     store.setdefault("race_prediction_history", {}).update(history)
     log.info("race prediction history: %d days fetched", len(history))
+
+    if hasattr(client, "get_gear_list"):
+        gear = extract_gear(_safe(client.get_gear_list, 0, 50), lambda uid: _safe(client.get_gear_stats, uid))
+        if gear:
+            store["gear"] = gear
+        log.info("gear: %d items", len(gear))
+
+
+def extract_gear(items: Any, stats: Callable[[str], Any] | None = None) -> list[dict[str, Any]]:
+    """Shoes and bikes with their distance; `stats(uuid)` fills in the distance when the list lacks it."""
+    if isinstance(items, dict):
+        items = items.get("gearList") or items.get("items") or []
+    out = []
+    for g in items or []:
+        if not isinstance(g, dict):
+            continue
+        uid = str(g.get("uuid") or g.get("gearUUID") or g.get("uuidV2") or g.get("gearPk") or "")
+        gtype = str(g.get("gearTypeName") or g.get("gearType") or g.get("gearTypeKey") or "").lower()
+        kind = "shoes" if "shoe" in gtype else "bike" if "bike" in gtype or "bicycle" in gtype else "other"
+        meters = _first(g, "totalDistance", "distance")
+        if meters is None and stats and uid and kind == "shoes":
+            st = stats(uid) or (stats(uid.replace("-", "")) if "-" in uid else None) or {}
+            meters = _first(st, "totalDistance", "distance") if isinstance(st, dict) else None
+        name = g.get("displayName") or g.get("customMakeModel") or " ".join(
+            str(x) for x in (g.get("gearMakeName"), g.get("gearModelName")) if x and str(x).lower() != "other") or "Gear"
+        max_m = _first(g, "maximumMeters", "maxDistance")
+        out.append(_drop_none({
+            "id": uid or name, "name": str(name)[:60], "kind": kind,
+            "km": _round(meters / 1000, 0) if meters else 0,
+            "max_km": _round(max_m / 1000, 0) if max_m else None,
+            "retired": str(g.get("gearStatusName") or g.get("gearStatus") or "").lower() == "retired" or None,
+            "since": str(g.get("dateBegin") or "")[:10] or None,
+        }))
+    return out

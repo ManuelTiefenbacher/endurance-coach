@@ -1,7 +1,10 @@
 """Daily run times: every user can pick a time for a full Garmin sync + AI coach run (dashboard settings).
 
 data/schedule.json holds only times and dates, no health data:
-    {"<login>": {"daily_run": "06:00", "timezone": "Europe/Vienna", "last_run": "2026-12-16"}}
+    {"<login>": {"daily_run": "06:00", "timezone": "Europe/Vienna", "last_run": "2026-12-16", "push_pending": true}}
+
+push_pending: sealed push messages wait in data/<login>/push_queue.sealed; they are sent between PUSH_FROM and
+PUSH_UNTIL local time (no notifications at night), so the hourly check also starts a run for them.
 
 The workflow checks it hourly (`python -m coach.schedule` writes due=true/false to $GITHUB_OUTPUT) and only then
 starts the real pipeline with --scheduled. GitHub schedules can be late, so a run counts as due for WINDOW after
@@ -20,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 DEFAULT_FILE = Path(__file__).resolve().parent.parent / "data" / "schedule.json"
 WINDOW = timedelta(hours=4)
+PUSH_FROM, PUSH_UNTIL = (7, 0), (21, 30)
 _HHMM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
 
@@ -42,21 +46,50 @@ def _save(path: Path, data: dict) -> None:
     Path(path).write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def update(path: Path, user: str, daily_run, tz: str | None) -> None:
-    """Set or (daily_run empty) remove a user's daily run time; writes the file only when something changed."""
-    data, run_at = load(path), parse_time(daily_run)
-    entry = data.get(user) or {}
-    if run_at:
-        new = {**entry, "daily_run": run_at, "timezone": tz or "Europe/Vienna"}
-    else:
-        new = None
-    if new == (entry or None):
+def _set(path: Path, user: str, change: dict) -> None:
+    """Apply `change` to the user's entry (None values remove keys; an empty entry is removed); save only on change."""
+    data = load(path)
+    entry = dict(data.get(user) or {})
+    new = {k: v for k, v in {**entry, **change}.items() if v is not None}
+    if set(new) <= {"timezone"}:
+        new = {}
+    if new == entry:
         return
     if new:
         data[user] = new
     else:
         data.pop(user, None)
     _save(path, data)
+
+
+def update(path: Path, user: str, daily_run, tz: str | None) -> None:
+    """Set or (daily_run empty) remove a user's daily run time; writes the file only when something changed."""
+    run_at = parse_time(daily_run)
+    _set(path, user, {"daily_run": run_at, "timezone": tz or "Europe/Vienna",
+                      **({} if run_at else {"last_run": None})})
+
+
+def set_push_pending(path: Path, user: str, pending: bool, tz: str | None = None) -> None:
+    _set(path, user, {"push_pending": True if pending else None, **({"timezone": tz} if tz else {})})
+
+
+def push_window(local: datetime) -> bool:
+    return PUSH_FROM <= (local.hour, local.minute) < PUSH_UNTIL
+
+
+def push_due(path: Path = DEFAULT_FILE, now: datetime | None = None) -> list[str]:
+    """Users with waiting push messages whose local time is inside the notification window."""
+    now, out = now or datetime.now(tzone.utc), []
+    for user, entry in load(path).items():
+        if not (entry or {}).get("push_pending"):
+            continue
+        try:
+            local = now.astimezone(ZoneInfo(entry.get("timezone") or "Europe/Vienna"))
+        except Exception:  # noqa: BLE001
+            continue
+        if push_window(local):
+            out.append(user)
+    return out
 
 
 def mark(path: Path, user: str, day: str) -> None:
@@ -87,11 +120,11 @@ def due(path: Path = DEFAULT_FILE, users: Iterable[str] | None = None, now: date
 
 
 def main() -> int:
-    found = due()
-    print(f"Daily runs due: {', '.join(found) or 'none'}")
+    found, push = due(), push_due()
+    print(f"Daily runs due: {', '.join(found) or 'none'} · push messages waiting: {', '.join(push) or 'none'}")
     if out := os.getenv("GITHUB_OUTPUT"):
         with open(out, "a", encoding="utf-8") as f:
-            f.write(f"due={'true' if found else 'false'}\n")
+            f.write(f"due={'true' if found or push else 'false'}\n")
     return 0
 
 

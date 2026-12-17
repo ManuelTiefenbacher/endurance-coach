@@ -260,6 +260,20 @@ Technique: last_session.technique compares running dynamics / cadence / SWOLF wi
 (`basis`). Fill technique_good and technique_watch from it - only what stands out, no full statistics, and \
 explain briefly why it matters (economy, fatigue, injury risk). Leave both empty if technique is null. Mention the last day \
 (sleep, stress, steps, eating/drinking) when it matters. Omit feedback only if there is truly nothing useful.
+- race_predictor is the script's finish-time estimate with TODAY's fitness per event (median of independent \
+estimates; 70.3 = swim from critical swim speed (CSS) + bike from functional threshold power (FTP) + half marathon off the \
+bike). Use it with garmin_race_predictions as the starting point of race_outlook; status behind = the goal needs \
+more than normal progress - say what has to improve (e.g. long-run distance, threshold pace).
+- race_day_projection: fitness (CTL), fatigue (ATL) and form (TSB) on race morning if the season plan hours are trained, \
+target form +5 to +20. If state is too_tired / too_fresh, adapt the taper advice.
+- injury_risk lists script warnings (running distance jump, load spike, lopsided or fast-growing long run, worn \
+shoes). Each warning must change the plan: fewer / easier running kilometres, swap runs for rides or swims, extra \
+rest, replace shoes - and say so in warnings and today_focus when the level is high.
+- swim: CSS, pace / SWOLF / stroke-rate trends and tips. Plan swim sets with CSS paces (swim.paces) when the athlete \
+swims, put technique drills into easy swims, and schedule a CSS test (400 m + 200 m all out) when test_due is true.
+- bricks: detected bike-to-run sessions and how much the run pace fades off the bike. In triathlon build and \
+race-specific phases plan a brick (sport "brick": ride then run straight away) every 1-2 weeks; write the structure \
+as "<bike part>, then <N> min run ..." so it can be split into a bike and a run workout for Garmin.
 - You are not a doctor: for chest pain, dizziness, persistent pain or illness symptoms, advise seeing a physician.
 - athlete_chat_last_7d: questions the athlete asked you in the chat and your answers. Respect constraints \
 mentioned there (e.g. could not train on a day, swapped or moved a session) when planning.
@@ -370,6 +384,13 @@ def build_context(store: dict[str, Any], summary: dict[str, Any], config: dict[s
         "training_zones": summary.get("zones"),
         "target_metric_per_zone": summary.get("targets"),
         "illness_check": summary.get("illness"),
+        "race_predictor": [{k: p.get(k) for k in ("event", "kind", "predicted", "goal", "diff_pct", "status", "pace_per_km",
+                                                  "goal_pace_per_km", "splits", "notes")} for p in summary.get("predictor") or []],
+        "race_day_projection": {k: v for k, v in (summary.get("projection") or {}).items() if k != "days"} or None,
+        "injury_risk": {k: v for k, v in (summary.get("injury") or {}).items() if k != "shoes"} or None,
+        "running_shoes": [{k: s.get(k) for k in ("name", "km", "limit_km")} for s in (summary.get("injury") or {}).get("shoes") or []],
+        "swim": {k: v for k, v in (summary.get("swim") or {}).items() if k != "recent"} or None,
+        "bricks": summary.get("bricks"),
         "plan_adherence": _compact_adherence(summary.get("adherence")),
         "season_plan_next_8w": [w for w in ((summary.get("season") or {}).get("weeks") or []) if w["week"] >= (today - timedelta(days=today.weekday())).isoformat()][:8],
         "yesterdays_plan": prev.get("plan") if isinstance(prev, dict) else None,

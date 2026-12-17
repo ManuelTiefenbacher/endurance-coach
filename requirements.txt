@@ -4,3 +4,4 @@ google-genai>=3.7,<4
 cryptography>=43
 PyYAML>=6.0
 tzdata
+pywebpush>=2.0,<3
