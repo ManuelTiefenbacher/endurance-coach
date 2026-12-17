@@ -1,5 +1,5 @@
 name: Daily sync & coach
-run-name: ${{ inputs.user && format('Coach · {0}', inputs.user) || github.event.schedule == '7 * * * *' && 'Daily run check' || 'Daily sync & coach' }}
+run-name: ${{ inputs.user && format('Coach · {0}{1}', inputs.user, inputs.request && format(' · {0}', inputs.request) || '') || github.event.schedule == '7 * * * *' && 'Daily run check' || 'Daily sync & coach' }}
 
 on:
   schedule:
@@ -33,6 +33,10 @@ on:
         default: ""
       session_enc:
         description: "Sealed account request: password of a self-service account + action (set by the dashboard, leave empty)"
+        required: false
+        default: ""
+      request:
+        description: "Request id, so the dashboard follows its own run (set by the dashboard, leave empty)"
         required: false
         default: ""
       days:

@@ -222,8 +222,8 @@ const gh = (path, opt = {}) => fetch(`https://api.github.com/repos/${dispatch.re
 });
 
 const RUN_MAX_MS = 50 * 60000;  // the workflow is killed after 45 min, so older jobs are stale
-// Dashboard runs are titled "Coach · <user>"; the scheduled run ("Daily sync & coach") covers every user.
-const runForMe = (run) => !/^Coach · /.test(run.display_title || "") || run.display_title === `Coach · ${session.user}`;
+// Dashboard runs are titled "Coach · <user>[ · <request id>]"; the scheduled run ("Daily sync & coach") covers every user.
+const runForMe = (run) => !/^Coach · /.test(run.display_title || "") || (run.display_title + " · ").startsWith(`Coach · ${session.user} · `);
 let unloading = false;
 window.addEventListener("pagehide", () => { unloading = true; });
 window.addEventListener("beforeunload", () => { unloading = true; });
@@ -289,9 +289,10 @@ async function startRun(inputs, extra) {
   // Self-service accounts have no password secret: every run gets it sealed for the workflow only.
   if (session.data?.account?.locked && !inputs.session_enc) inputs = { ...inputs, session_enc: await seal({ user: session.user, password: session.password }) };
   const sentAt = Date.now();
-  const r = await gh("/actions/workflows/daily.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { ...inputs, user: session.user } }) });
+  const request = Math.random().toString(36).slice(2, 10);  // run title "Coach · user · id": other runs are never mistaken for this one
+  const r = await gh("/actions/workflows/daily.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { ...inputs, user: session.user, request } }) });
   if (r.status !== 204) throw new Error(`GitHub refused the request (${r.status}). Is the DISPATCH_TOKEN still valid?`);
-  const job = { sentAt, runId: null, ...extra };
+  const job = { sentAt, runId: null, request, ...extra };
   saveJob(job);
   return job;
 }
@@ -382,8 +383,9 @@ async function trackRun(job) {
     while (!job.runId) {  // the dispatch API returns no id: find the run created right after sending
       if (Date.now() - t0 > 180000) throw new Error("The workflow run did not start.");
       show(4, "Waiting for GitHub to start the run…");
-      const r = await ghJson("/actions/workflows/daily.yml/runs?event=workflow_dispatch&per_page=5", job);
-      const run = (r.workflow_runs || []).find((x) => new Date(x.created_at).getTime() >= t0 - 20000 && x.display_title === `Coach · ${session.user}`);
+      const r = await ghJson("/actions/workflows/daily.yml/runs?event=workflow_dispatch&per_page=20", job);
+      const title = job.request ? `Coach · ${session.user} · ${job.request}` : `Coach · ${session.user}`;
+      const run = (r.workflow_runs || []).find((x) => new Date(x.created_at).getTime() >= t0 - 20000 && x.display_title === title);
       if (run) { job.runId = run.id; saveJob(job); } else await sleep(4000);
     }
     let run;
