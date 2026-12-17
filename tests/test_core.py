@@ -883,3 +883,17 @@ def test_daily_run_time_schedules_sync_and_ai_also_for_self_service_accounts(tmp
     assert save_settings("anna", "new-secret-9", None) == 0
     assert not accounts.autorun_file(data / "anna").exists() and "anna" not in schedule.load(f)
 
+
+
+def test_strides_after_an_easy_run_stay_separate_fast_repeats():
+    from coach.garmin_workout import build_workout
+    w = {"sport": "run", "intensity": "easy", "duration_min": 50, "title": "Easy + strides",
+         "structure": "Main set: 45 min easy zone 2 run, then 6 x 20 sec strides with 60 sec easy jog recovery."}
+    steps = build_workout(w, None, {"run": {"threshold_pace": "4:25", "lthr": 182}},
+                          {"run": {"Z5": "hr"}})["workoutSegments"][0]["workoutSteps"]
+    assert [s.get("stepType", {}).get("stepTypeKey") for s in steps] == ["interval", "repeat"]
+    assert steps[0]["endConditionValue"] == 2700
+    work, rec = steps[1]["workoutSteps"]
+    assert steps[1]["numberOfIterations"] == 6 and work["endConditionValue"] == 20 and rec["endConditionValue"] == 60
+    # 20 s is too short for heart rate: pace even though Z5 is set to heart rate, faster than Z5 pace
+    assert work["targetType"]["workoutTargetTypeKey"] == "pace.zone" and 1000 / work["targetValueTwo"] < 4 * 60

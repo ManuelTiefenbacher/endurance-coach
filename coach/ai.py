@@ -200,7 +200,8 @@ recoveries, cool-down), e.g. "5 min 150-170 W at 90-95 rpm"; low-cadence strengt
 power = watts). Give every part (warm-up, each main-set part, recoveries, cool-down) its zone and a target in that \
 metric (the other one may follow in brackets). Garmin workouts are built the same way. Write each part of a \
 progressive main set with its own duration and zone, e.g. "25 min zone 2 (4:55-5:30 min/km), then 15 min zone 4 \
-(4:15-4:30 min/km)" - each becomes its own Garmin step.
+(4:15-4:30 min/km)" - each becomes its own Garmin step. Put strides / repeats in the main set as \
+"N x duration ... with duration jog", e.g. "40 min zone 2, then 6 x 20 sec strides with 60 sec easy jog".
 - One workout = one sport. When a day has two sessions (e.g. easy run + strength), describe only the main session in \
 title / duration_min / structure and put the other one into `second` with its own sport, duration, intensity and \
 structure - they are sent to Garmin as two independent workouts. Bricks (bike directly into run) stay sport "brick".

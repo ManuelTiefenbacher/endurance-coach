@@ -1,8 +1,9 @@
 """Turn a coach workout (sport, intensity, duration, free-text structure) into a Garmin Connect workout.
 
 The structure text is parsed for warm-up/cool-down minutes, repeats ("5x4 min ... 2 min jog") and explicit
-targets (bpm, min/km, watts). A main set of several parts ("25 min zone 2, then 15 min zone 4") becomes one step
-per part. Every step gets a target in the metric the athlete chose for its zone (settings; default run: pace for
+targets (bpm, min/km, watts). A main set of several parts ("25 min zone 2, then 15 min zone 4", "40 min easy,
+then 6x20 s strides") becomes one step or repeat group per part, in order; strides are Z5 and short reps (<= 60 s)
+always use pace/power because heart rate lags. Every step gets a target in the metric the athlete chose for its zone (settings; default run: pace for
 Z1-Z4, heart rate for Z5; bike: power), from the text or the athlete's zones. Fallback: HR band for the intensity.
 """
 
@@ -167,11 +168,11 @@ RUN_ZONE = INTENSITY_ZONE
 # Bands per zone and for the steps around the main set: fraction of FTP (bike), of lactate threshold HR (run;
 # bike uses 95 % of it) and of threshold pace as time per km (run; higher = slower)
 BIKE_FTP_BANDS = {"Z1": (0.45, 0.55), "Z2": (0.56, 0.75), "Z3": (0.76, 0.90), "Z4": (0.91, 1.05), "Z5": (1.06, 1.20),
-                  "warmup": (0.50, 0.70), "cooldown": (0.40, 0.60), "recovery_step": (0.40, 0.55)}
+                  "warmup": (0.50, 0.70), "cooldown": (0.40, 0.60), "recovery_step": (0.40, 0.55), "strides": (1.30, 1.60)}
 RUN_LTHR_BANDS = {"Z1": (0.75, 0.85), "Z2": (0.85, 0.90), "Z3": (0.90, 0.95), "Z4": (0.95, 1.00), "Z5": (1.00, 1.04),
-                  "warmup": (0.75, 0.90), "cooldown": (0.70, 0.85), "recovery_step": (0.70, 0.85)}
+                  "warmup": (0.75, 0.90), "cooldown": (0.70, 0.85), "recovery_step": (0.70, 0.85), "strides": (1.00, 1.04)}
 RUN_PACE_BANDS = {"Z1": (1.29, 1.40), "Z2": (1.14, 1.29), "Z3": (1.06, 1.14), "Z4": (0.99, 1.06), "Z5": (0.92, 0.99),
-                  "warmup": (1.20, 1.40), "cooldown": (1.25, 1.45), "recovery_step": (1.25, 1.50)}
+                  "warmup": (1.20, 1.40), "cooldown": (1.25, 1.45), "recovery_step": (1.25, 1.50), "strides": (0.80, 0.90)}
 _ZONE_RE = re.compile(r"\b(?:zone\s*|Z)([1-5])\b", re.I)
 _DURATION_RE = re.compile(r"(?<![:\d.,])(\d{1,3})\s*(?:minutes|mins|min|')(?![\w/])", re.I)
 
@@ -227,13 +228,29 @@ def _zone_target(sport: str, zone: str, key: str, text: str, zones: dict[str, An
     return None
 
 
-def _main_blocks(main_text: str) -> list[tuple[float, str]]:
-    """'25 min in zone 2 ..., then 15 min at zone 4 ...' -> [(1500, '25 min in zone 2 ...'), (900, '15 min at ...')].
-    Paces like 4:53 min/km are not durations. Fewer than two blocks: [] (single main step)."""
-    hits = list(_DURATION_RE.finditer(main_text))
-    blocks = [(int(m.group(1)) * 60, main_text[m.start():hits[i + 1].start() if i + 1 < len(hits) else len(main_text)])
-              for i, m in enumerate(hits)]
-    return blocks if len(blocks) >= 2 and all(secs >= 60 for secs, _ in blocks) else []
+_REPS_RE = re.compile(rf"(\d{{1,2}})\s*[x×]\s*{_N}\s*{_T}", re.I)
+_REC_WORDS = r"jog|easy|recover|rest|float|spin|pause|walk|\bRI\b"
+STRIDES_RE = re.compile(r"strides?|sprints?|steigerung\w*|accelerations?|pick[\s-]?ups?", re.I)
+
+
+def _main_parts(main_text: str) -> list[tuple[str, Any, str]]:
+    """Main set in order: ('block', secs, text) for continuous parts ('25 min in zone 2 ...') and ('reps', match, text)
+    for repeats ('6 x 20 sec strides with 60 sec jog'). Paces like 4:53 min/km are not durations; a duration right
+    after a repeat that reads like its recovery ('with 2 min jog') belongs to the repeat."""
+    reps = list(_REPS_RE.finditer(main_text))
+    tokens: list[tuple[int, str, Any]] = [(m.start(), "reps", m) for m in reps]
+    for m in _DURATION_RE.finditer(main_text):
+        if any(r.start() <= m.start() < r.end() for r in reps):
+            continue
+        prev = max((t for t in tokens if t[0] < m.start()), default=None, key=lambda t: t[0])
+        before, after = main_text[max(0, m.start() - 20):m.start()], main_text[m.end():m.end() + 25]
+        if prev and prev[1] == "reps" and not re.search(r"(?:then|followed by|finish\w*|after\w*)\W*$", before, re.I) and (
+                re.search(rf"(?:with|{_REC_WORDS})\W*(?:\w+\W+)?$", before, re.I) or re.match(rf"[^,;\n]{{0,25}}?(?:{_REC_WORDS})", after, re.I)):
+            continue
+        tokens.append((m.start(), "block", int(m.group(1)) * 60))
+    tokens.sort(key=lambda t: t[0])
+    return [(kind, val, main_text[pos:tokens[i + 1][0] if i + 1 < len(tokens) else len(main_text)])
+            for i, (pos, kind, val) in enumerate(tokens)]
 
 
 def _resolve_targets(sport: str, intensity: str, text: str, hr: dict[str, Any] | None,
@@ -314,43 +331,54 @@ def build_workout(w: dict[str, Any], hr: dict[str, Any] | None = None, zones: di
 
     steps: list[dict[str, Any]] = []
     if sport in ("run", "bike", "swim"):
-        reps = re.search(rf"(\d{{1,2}})\s*[x×]\s*{_N}\s*{_T}", text, re.I)
-        hard = intensity in HARD or bool(reps)
+        parts = _main_parts(_segments(text)[1]) if sport in ("run", "bike", "swim") else []
+        has_reps = any(k == "reps" for k, _, _ in parts)
+        has_blocks = any(k == "block" for k, _, _ in parts)
+        hard = (intensity in HARD or has_reps) and not has_blocks
         wu = _minutes_near(text, _WU) or (15 * 60 if hard and total >= 40 * 60 else 0)
         cd = _minutes_near(text, _CD) or (10 * 60 if hard and total >= 40 * 60 else 0)
         if wu:
             steps.append(_step("warmup", secs=wu, target=wu_target, secondary=rpm.get("warmup")))
         used = wu + cd
-        if reps:
-            n, val, unit = int(reps.group(1)), reps.group(2), reps.group(3)
-            work_s, work_m = _secs(val, unit), _meters(val, unit)
-            if unit.lower() == "m" and _num(val) < 100:  # "4x8m" means minutes
-                work_s, work_m = _num(val) * 60, None
-            after = text[reps.end():]
-            rec = re.search(rf"{_N}\s*(min|mins|'|sec|secs|s)\b[^,;\n]{{0,25}}?(?:jog|easy|recover|rest|float|spin|pause|RI)", after, re.I) or \
-                re.search(rf"(?:jog|easy|recovery|rest|float|spin|pause|RI)\w*\s*[:\-–]?\s*{_N}\s*(min|mins|'|sec|secs|s)\b", after, re.I)
-            rec_s = _secs(rec.group(1), rec.group(2)) if rec else min(120, (work_s or 240) / 2)
-            work = _step("interval", secs=work_s, meters=work_m, target=main_target, secondary=rpm.get("main"))
-            group = {
-                "type": "RepeatGroupDTO",
-                "stepType": {"stepTypeId": 6, "stepTypeKey": "repeat", "displayOrder": 6},
-                "numberOfIterations": n,
-                "endCondition": {"conditionTypeId": 7, "conditionTypeKey": "iterations", "displayOrder": 7, "displayable": False},
-                "endConditionValue": n,
-                "smartRepeat": False,
-                "workoutSteps": [work, _step("recovery", secs=rec_s, target=t["recovery"], secondary=rpm.get("recovery"))],
-            }
-            steps.append(group)
-            work_time = work_s or (work_m or 1000) / (main_target["targetValueTwo"] if main_target and main_target["targetType"]["workoutTargetTypeId"] == 6 else 3.3)
-            used += n * (work_time + rec_s)
-            cd = max(cd, total - used + cd) if total > used else cd
-        elif sport in TARGET_KINDS and (blocks := _main_blocks(_segments(text)[1])):
-            for secs, block in blocks:  # e.g. 25 min zone 2 progressing into 15 min zone 4: one step each
-                zone = _zone_of(sport, intensity, block, zones or {}, False)
-                rpm_block = _rpm(block)
-                steps.append(_step("interval", secs=secs, description=f"{zone} {block.strip()}"[:100],
-                                   target=_zone_target(sport, zone, zone, block, zones, prefs) or main_target,
-                                   secondary=_cadence(*rpm_block[0]) if rpm_block else rpm.get("main")))
+        if has_reps or len(parts) >= 2:
+            for kind, val, chunk in parts:
+                if kind == "block":  # e.g. 25 min zone 2 progressing into 15 min zone 4: one step each
+                    zone = _zone_of(sport, intensity, chunk, zones or {}, False)
+                    rpm_block = _rpm(chunk)
+                    steps.append(_step("interval", secs=val, description=f"{zone} {chunk.strip()}"[:100],
+                                       target=_zone_target(sport, zone, zone, chunk, zones, prefs) or main_target,
+                                       secondary=_cadence(*rpm_block[0]) if rpm_block else rpm.get("main")))
+                    used += val
+                    continue
+                n, num, unit = int(val.group(1)), val.group(2), val.group(3)
+                work_s, work_m = _secs(num, unit), _meters(num, unit)
+                if unit.lower() == "m" and _num(num) < 100:  # "4x8m" means minutes
+                    work_s, work_m = _num(num) * 60, None
+                after = chunk[val.end() - val.start():]
+                rec = re.search(rf"{_N}\s*(min|mins|'|sec|secs|s)\b[^,;\n]{{0,25}}?(?:{_REC_WORDS})", after, re.I) or \
+                    re.search(rf"(?:{_REC_WORDS})\w*\s*[:\-–]?\s*{_N}\s*(min|mins|'|sec|secs|s)\b", after, re.I)
+                rec_s = _secs(rec.group(1), rec.group(2)) if rec else min(120, max(60, (work_s or 240) / 2))
+                strides = bool(STRIDES_RE.search(chunk)) and not _ZONE_RE.search(chunk)
+                zone = "Z5" if strides else _zone_of(sport, intensity, chunk, zones or {}, True)
+                short = (work_s or 999) <= 60 or (work_m or 999) <= 400
+                step_prefs = {**prefs, sport: {**prefs[sport], zone: TARGET_KINDS[sport][0]}} if short and sport in TARGET_KINDS else prefs
+                target = _zone_target(sport, zone, "strides" if strides else zone, chunk, zones, step_prefs, True) or main_target
+                rpm_reps = _rpm(chunk)
+                work = _step("interval", secs=work_s, meters=work_m, target=target, description=f"{zone} {chunk.strip()}"[:100],
+                             secondary=_cadence(*rpm_reps[0]) if rpm_reps else rpm.get("main"))
+                steps.append({
+                    "type": "RepeatGroupDTO",
+                    "stepType": {"stepTypeId": 6, "stepTypeKey": "repeat", "displayOrder": 6},
+                    "numberOfIterations": n,
+                    "endCondition": {"conditionTypeId": 7, "conditionTypeKey": "iterations", "displayOrder": 7, "displayable": False},
+                    "endConditionValue": n,
+                    "smartRepeat": False,
+                    "workoutSteps": [work, _step("recovery", secs=rec_s, target=t["recovery"], secondary=rpm.get("recovery"))],
+                })
+                work_time = work_s or (work_m or 1000) / (target["targetValueTwo"] if target and target["targetType"]["workoutTargetTypeId"] == 6 else 3.3)
+                used += n * (work_time + rec_s)
+            if not has_blocks and total > used:  # repeats only: the rest of the planned time is easy cool-down
+                cd = total - used + cd
         else:
             steps.append(_step("interval", secs=max(total - used, 300), target=main_target, description=w.get("title"),
                                secondary=rpm.get("main")))

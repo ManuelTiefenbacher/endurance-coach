@@ -212,7 +212,9 @@ often 10–60 min late; a run still counts up to 4 h after its time, once per da
   **run** pace for zones 1-4, heart rate for zone 5; **bike** power everywhere): the value written for that
   part, else your zone band (pace from threshold pace, heart rate from lactate threshold, watts from FTP). If
   that value is unknown, the other metric is used. A **progressive main set** ("25 min zone 2, then 15 min
-  zone 4") becomes one step per part, each with its own zone and target.
+  zone 4", "40 min easy, then 6 x 20 sec strides with 60 sec jog") becomes one step or repeat group per
+  part, in order, each with its own zone and target. Strides are faster than zone 5 (80-90 % of threshold
+  pace); reps of 60 s or less always use pace / watts, as heart rate cannot react that fast.
   **Indoor rides** (title/description mentions indoor, trainer, Zwift, turbo, Rollen or ERG) also get a
   cadence target on every step: 85-95 rpm (warm-up, recoveries, cool-down, endurance/tempo/threshold),
   95-105 rpm for VO2max, 60-70 rpm for low-cadence/torque work; rpm written in the text always wins.
